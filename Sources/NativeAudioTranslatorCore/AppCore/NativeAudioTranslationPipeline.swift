@@ -1,5 +1,11 @@
 import Foundation
 
+private struct PendingLiveTranslation: Sendable {
+    var segment: TranscriptSegment
+    var settings: UserSettings
+    var normalizedSource: String
+}
+
 public actor NativeAudioTranslationPipeline {
     private var runtime: NativeAudioTranslatorRuntime
     private var settings: UserSettings?
@@ -11,6 +17,7 @@ public actor NativeAudioTranslationPipeline {
     private var stableSubtitleRenderTask: Task<Void, Never>?
     private var pendingOverlayEntries: [OverlayEntry]?
     private var pendingStableSubtitleEntries: [OverlayEntry]?
+    private var pendingLiveTranslation: PendingLiveTranslation?
     private var lastStableSubtitleRenderedAt: Date?
     private var audioFrameCount = 0
     private var speechChunkCount = 0
@@ -43,6 +50,7 @@ public actor NativeAudioTranslationPipeline {
         lastLiveTranslationText = ""
         lastLiveTranslationSegmentId = nil
         lastStableSubtitleRenderedAt = nil
+        pendingLiveTranslation = nil
         runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
         TranslationHistoryLog.clear()
         RuntimeLog.append("pipeline.start.begin source=\(source.id)")
@@ -77,6 +85,7 @@ public actor NativeAudioTranslationPipeline {
         stableSubtitleRenderTask = nil
         pendingOverlayEntries = nil
         pendingStableSubtitleEntries = nil
+        pendingLiveTranslation = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.sessionController.pause()
@@ -97,6 +106,7 @@ public actor NativeAudioTranslationPipeline {
         stableSubtitleRenderTask = nil
         pendingOverlayEntries = nil
         pendingStableSubtitleEntries = nil
+        pendingLiveTranslation = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.overlayWindowController.hide()
@@ -235,6 +245,8 @@ public actor NativeAudioTranslationPipeline {
         case let .segmentFinalized(segment):
             RuntimeLog.append("pipeline.segment.finalized chars=\(segment.sourceText.count)")
             liveTranslationTask?.cancel()
+            liveTranslationTask = nil
+            pendingLiveTranslation = nil
             var entries = runtime.overlayPresenter.accept(.transcriptFinalized(segment))
             LiveStatusLog.write(state: .finalized, source: segment.sourceText)
             if lastLiveTranslationText.isEmpty {
@@ -405,11 +417,21 @@ public actor NativeAudioTranslationPipeline {
         }
 
         if abs(normalizedSource.count - lastLiveTranslationSource.count) < 18,
-           segment.sourceText.last?.isPunctuation != true {
+           normalizedSource.hasPrefix(lastLiveTranslationSource),
+           liveSegment.sourceText.last?.isPunctuation != true {
             return
         }
 
-        liveTranslationTask?.cancel()
+        pendingLiveTranslation = PendingLiveTranslation(
+            segment: liveSegment,
+            settings: settings,
+            normalizedSource: normalizedSource
+        )
+
+        guard liveTranslationTask == nil else {
+            return
+        }
+
         liveTranslationTask = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: 850_000_000)
@@ -417,8 +439,23 @@ public actor NativeAudioTranslationPipeline {
                 return
             }
 
-            await self?.translateLive(segment: liveSegment, settings: settings, normalizedSource: normalizedSource)
+            await self?.flushPendingLiveTranslation()
         }
+    }
+
+    private func flushPendingLiveTranslation() async {
+        liveTranslationTask = nil
+
+        guard let request = pendingLiveTranslation else {
+            return
+        }
+
+        pendingLiveTranslation = nil
+        await translateLive(
+            segment: request.segment,
+            settings: request.settings,
+            normalizedSource: request.normalizedSource
+        )
     }
 
     private func translateLive(
