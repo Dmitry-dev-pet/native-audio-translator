@@ -4,6 +4,7 @@ public struct OverlayEntry: Equatable, Identifiable, Sendable {
     public var id: UUID
     public var source: String
     public var translation: String?
+    public var timeBucket: Int?
     public var displayState: OverlayDisplayState
     public var createdAt: Date
     public var updatedAt: Date
@@ -13,6 +14,7 @@ public struct OverlayEntry: Equatable, Identifiable, Sendable {
         id: UUID = UUID(),
         source: String,
         translation: String? = nil,
+        timeBucket: Int? = nil,
         displayState: OverlayDisplayState,
         createdAt: Date,
         updatedAt: Date,
@@ -21,6 +23,7 @@ public struct OverlayEntry: Equatable, Identifiable, Sendable {
         self.id = id
         self.source = source
         self.translation = translation
+        self.timeBucket = timeBucket
         self.displayState = displayState
         self.createdAt = createdAt
         self.updatedAt = updatedAt

@@ -9,6 +9,7 @@ public enum TranslationHistoryLog {
 
     public static func upsert(
         sourceSegmentId: UUID,
+        sourceTimeBucket: Int?,
         source: String,
         translation: String,
         kind: String
@@ -18,6 +19,7 @@ public enum TranslationHistoryLog {
             "---",
             "createdAt=\(formatter.string(from: Date()))",
             "segmentId=\(sourceSegmentId.uuidString)",
+            "timeBucket=\(sourceTimeBucket.map(String.init) ?? "")",
             "kind=\(escape(kind))",
             "source=\(escape(source))",
             "translation=\(escape(translation))"
@@ -26,7 +28,11 @@ public enum TranslationHistoryLog {
         let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         let text = records(from: existing)
             .filter { record in
-                record.contains("\nsegmentId=\(sourceSegmentId.uuidString)\n") == false
+                if let sourceTimeBucket {
+                    return record.contains("\ntimeBucket=\(sourceTimeBucket)\n") == false
+                }
+
+                return record.contains("\nsegmentId=\(sourceSegmentId.uuidString)\n") == false
             }
             .joined() + record
 

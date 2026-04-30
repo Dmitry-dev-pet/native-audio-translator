@@ -267,6 +267,7 @@ public actor NativeAudioTranslationPipeline {
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
                 TranslationHistoryLog.upsert(
                     sourceSegmentId: segment.id,
+                    sourceTimeBucket: segment.timeBucket,
                     source: segment.sourceText,
                     translation: cached.translatedText,
                     kind: "final.cache"
@@ -290,6 +291,7 @@ public actor NativeAudioTranslationPipeline {
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
                 TranslationHistoryLog.upsert(
                     sourceSegmentId: segment.id,
+                    sourceTimeBucket: segment.timeBucket,
                     source: segment.sourceText,
                     translation: translation.translatedText,
                     kind: "final"
@@ -486,6 +488,7 @@ public actor NativeAudioTranslationPipeline {
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
             TranslationHistoryLog.upsert(
                 sourceSegmentId: segment.id,
+                sourceTimeBucket: segment.timeBucket,
                 source: segment.sourceText,
                 translation: cached.translatedText,
                 kind: "live.cache"
@@ -508,6 +511,7 @@ public actor NativeAudioTranslationPipeline {
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
             TranslationHistoryLog.upsert(
                 sourceSegmentId: segment.id,
+                sourceTimeBucket: segment.timeBucket,
                 source: segment.sourceText,
                 translation: translation.translatedText,
                 kind: "live"

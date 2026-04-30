@@ -14,6 +14,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
     private var lastPartialSnapshot: String?
     private var lastRestartAt: Date?
     private var lastWindowedAt: Date?
+    private var sessionStartedAt: Date?
     private var wordsSinceLastWindow = 0
     private var overlapStripper: OverlapStripper
     private var duplicateFilter: DuplicateFilter
@@ -78,8 +79,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return []
         }
 
-        var segment = current ?? TranscriptSegment(
-            sourceText: "",
+        var segment = current ?? makeSegment(
             startedAt: chunk.timestamp,
             language: chunk.language,
             status: .listening
@@ -95,7 +95,11 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         lastPartialSnapshot = chunk.text
         wordsSinceLastWindow = max(wordsSinceLastWindow, wordCount(in: segment.sourceText))
 
-        if let windowed = windowIfNeeded(segment, chunk: chunk) {
+        if let windowed = timeWindowIfNeeded(segment, chunk: chunk) {
+            return windowed
+        }
+
+        if let windowed = wordWindowIfNeeded(segment, chunk: chunk) {
             return windowed
         }
 
@@ -106,8 +110,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         let reconciled = duplicateFilter.removeImmediateRepeatedWords(
             in: overlapStripper.reconcile(current: activeSegment?.sourceText ?? "", final: chunk.text)
         )
-        var segment = activeSegment ?? TranscriptSegment(
-            sourceText: "",
+        var segment = activeSegment ?? makeSegment(
             startedAt: chunk.timestamp,
             language: chunk.language,
             status: .partial
@@ -282,7 +285,25 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         return continuation
     }
 
-    private mutating func windowIfNeeded(
+    private mutating func timeWindowIfNeeded(
+        _ segment: TranscriptSegment,
+        chunk: SpeechChunk
+    ) -> [TranscriptOutputEvent]? {
+        guard config.timeWindowMs > 0 else {
+            return nil
+        }
+
+        let elapsedMs = chunk.timestamp.timeIntervalSince(segment.startedAt) * 1_000
+        guard elapsedMs >= Double(config.timeWindowMs) else {
+            return nil
+        }
+
+        lastWindowedAt = chunk.timestamp
+        wordsSinceLastWindow = 0
+        return finalize(segment, finalizedAt: chunk.timestamp)
+    }
+
+    private mutating func wordWindowIfNeeded(
         _ segment: TranscriptSegment,
         chunk: SpeechChunk
     ) -> [TranscriptOutputEvent]? {
@@ -321,7 +342,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         wordsSinceLastWindow = 0
 
         if tailText.isEmpty == false, TextNormalization.normalized(tailText) != TextNormalization.normalized(windowText) {
-            let next = TranscriptSegment(
+            let next = makeSegment(
                 sourceText: tailText,
                 startedAt: chunk.timestamp,
                 language: chunk.language,
@@ -369,6 +390,38 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
 
     private func wordCount(in text: String) -> Int {
         text.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    private mutating func makeSegment(
+        sourceText: String = "",
+        startedAt: Date,
+        language: LanguageCode,
+        status: TranscriptSegmentStatus
+    ) -> TranscriptSegment {
+        TranscriptSegment(
+            sourceText: sourceText,
+            startedAt: startedAt,
+            timeBucket: timeBucket(for: startedAt),
+            language: language,
+            status: status
+        )
+    }
+
+    private mutating func timeBucket(for timestamp: Date) -> Int? {
+        guard config.timeWindowMs > 0 else {
+            return nil
+        }
+
+        if sessionStartedAt == nil {
+            sessionStartedAt = timestamp
+        }
+
+        guard let sessionStartedAt else {
+            return nil
+        }
+
+        let elapsedMs = max(timestamp.timeIntervalSince(sessionStartedAt) * 1_000, 0)
+        return Int(elapsedMs / Double(config.timeWindowMs))
     }
 
     private static func meaningfulDelta(from oldValue: String, to newValue: String) -> Bool {

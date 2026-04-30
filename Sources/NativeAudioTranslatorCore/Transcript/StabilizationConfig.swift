@@ -3,6 +3,7 @@ public struct StabilizationConfig: Equatable, Sendable {
     public var finalizationHoldMs: Int
     public var restartGapFinalizeMs: Int
     public var minCharsForTranslation: Int
+    public var timeWindowMs: Int
     public var maxWordsPerSegment: Int
     public var segmentTailWords: Int
     public var minWordsBetweenWindows: Int
@@ -15,7 +16,8 @@ public struct StabilizationConfig: Equatable, Sendable {
         finalizationHoldMs: Int = 300,
         restartGapFinalizeMs: Int = 900,
         minCharsForTranslation: Int = 3,
-        maxWordsPerSegment: Int = 18,
+        timeWindowMs: Int = 5_000,
+        maxWordsPerSegment: Int = 0,
         segmentTailWords: Int = 3,
         minWordsBetweenWindows: Int = 8,
         minWindowIntervalMs: Int = 1_200,
@@ -26,6 +28,7 @@ public struct StabilizationConfig: Equatable, Sendable {
         self.finalizationHoldMs = finalizationHoldMs
         self.restartGapFinalizeMs = restartGapFinalizeMs
         self.minCharsForTranslation = minCharsForTranslation
+        self.timeWindowMs = timeWindowMs
         self.maxWordsPerSegment = maxWordsPerSegment
         self.segmentTailWords = segmentTailWords
         self.minWordsBetweenWindows = minWordsBetweenWindows

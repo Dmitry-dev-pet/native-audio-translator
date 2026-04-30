@@ -5,6 +5,7 @@ public struct TranscriptSegment: Equatable, Identifiable, Sendable {
     public var sourceText: String
     public var startedAt: Date
     public var finalizedAt: Date?
+    public var timeBucket: Int?
     public var language: LanguageCode
     public var status: TranscriptSegmentStatus
 
@@ -13,6 +14,7 @@ public struct TranscriptSegment: Equatable, Identifiable, Sendable {
         sourceText: String,
         startedAt: Date,
         finalizedAt: Date? = nil,
+        timeBucket: Int? = nil,
         language: LanguageCode,
         status: TranscriptSegmentStatus
     ) {
@@ -20,6 +22,7 @@ public struct TranscriptSegment: Equatable, Identifiable, Sendable {
         self.sourceText = sourceText
         self.startedAt = startedAt
         self.finalizedAt = finalizedAt
+        self.timeBucket = timeBucket
         self.language = language
         self.status = status
     }

@@ -55,11 +55,12 @@ public struct OverlayPresenter: OverlayPresenting {
         expiresAt: Date?
     ) {
         let now = segment.finalizedAt ?? segment.startedAt
-        let existingIndex = entries.firstIndex { $0.id == segment.id }
+        let existingIndex = indexForSegment(segment)
 
         if let existingIndex {
             var entry = entries[existingIndex]
             entry.source = segment.sourceText
+            entry.timeBucket = segment.timeBucket
             entry.displayState = state
             entry.updatedAt = now
             entry.expiresAt = expiresAt ?? entry.expiresAt
@@ -69,6 +70,7 @@ public struct OverlayPresenter: OverlayPresenting {
                 id: segment.id,
                 source: segment.sourceText,
                 translation: nil,
+                timeBucket: segment.timeBucket,
                 displayState: state,
                 createdAt: segment.startedAt,
                 updatedAt: now,
@@ -81,10 +83,12 @@ public struct OverlayPresenter: OverlayPresenting {
         let baseExpiry = source.finalizedAt?
             .addingMilliseconds(config.subtitleExpiryMs)
             .addingMilliseconds(config.translationGraceMs)
-        let existingIndex = entries.firstIndex { $0.id == translation.sourceSegmentId }
+        let existingIndex = indexForTranslation(translation, source: source)
 
         if let existingIndex {
             var entry = entries[existingIndex]
+            entry.source = source.sourceText
+            entry.timeBucket = source.timeBucket ?? translation.sourceTimeBucket
             entry.translation = translation.translatedText
             entry.displayState = .translated
             entry.updatedAt = translation.createdAt
@@ -95,6 +99,7 @@ public struct OverlayPresenter: OverlayPresenting {
                 id: translation.sourceSegmentId,
                 source: source.sourceText,
                 translation: translation.translatedText,
+                timeBucket: source.timeBucket ?? translation.sourceTimeBucket,
                 displayState: .translated,
                 createdAt: source.startedAt,
                 updatedAt: translation.createdAt,
@@ -103,6 +108,24 @@ public struct OverlayPresenter: OverlayPresenting {
         }
 
         lastTranslation = translation.translatedText
+    }
+
+    private func indexForSegment(_ segment: TranscriptSegment) -> Int? {
+        if let timeBucket = segment.timeBucket,
+           let index = entries.firstIndex(where: { $0.timeBucket == timeBucket }) {
+            return index
+        }
+
+        return entries.firstIndex { $0.id == segment.id }
+    }
+
+    private func indexForTranslation(_ translation: TranslationSegment, source: TranscriptSegment) -> Int? {
+        if let timeBucket = source.timeBucket ?? translation.sourceTimeBucket,
+           let index = entries.firstIndex(where: { $0.timeBucket == timeBucket }) {
+            return index
+        }
+
+        return entries.firstIndex { $0.id == translation.sourceSegmentId }
     }
 
     private mutating func appendWarning(_ message: String) {

@@ -63,6 +63,7 @@ public struct AppleTranslationEngine: Translating {
 
             return TranslationSegment(
                 sourceSegmentId: segment.id,
+                sourceTimeBucket: segment.timeBucket,
                 translatedText: response.targetText,
                 targetLanguage: target,
                 createdAt: Date()

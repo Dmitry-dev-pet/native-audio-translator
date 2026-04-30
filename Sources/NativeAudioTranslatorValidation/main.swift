@@ -36,6 +36,16 @@ func finalizedText(from events: [TranscriptOutputEvent]) -> String? {
     return nil
 }
 
+func finalizedSegment(from events: [TranscriptOutputEvent]) -> TranscriptSegment? {
+    for event in events {
+        if case let .segmentFinalized(segment) = event {
+            return segment
+        }
+    }
+
+    return nil
+}
+
 func updatedSegment(from events: [TranscriptOutputEvent]) -> TranscriptSegment? {
     for event in events {
         if case let .segmentUpdated(segment) = event {
@@ -109,8 +119,37 @@ func testPauseHoldFinalization() {
     expect(finalizedText(from: finalized) == "hello world", "pause plus hold should finalize segment")
 }
 
+func testTimeWindowFinalizesStableAudioBucket() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 5_000,
+        maxWordsPerSegment: 0
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "one two three",
+        timestamp: Date(timeIntervalSince1970: 10)
+    )))
+    let finalized = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five",
+        timestamp: Date(timeIntervalSince1970: 15.1)
+    )))
+
+    let segment = finalizedSegment(from: finalized)
+    expect(segment?.sourceText == "one two three four five", "time window should finalize the active audio bucket")
+    expect(segment?.timeBucket == 0, "first time window should use stable bucket zero")
+
+    let continuation = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven",
+        timestamp: Date(timeIntervalSince1970: 16)
+    )))
+
+    expect(updatedSegment(from: continuation)?.sourceText == "six seven", "next bucket should only keep text after the finalized audio window")
+    expect(updatedSegment(from: continuation)?.timeBucket == 1, "continuation should move into the next time bucket")
+}
+
 func testLongSpeechWindowsIntoSubtitleSegments() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 0,
         maxWordsPerSegment: 6,
         segmentTailWords: 2,
         minWordsBetweenWindows: 3,
@@ -127,6 +166,7 @@ func testLongSpeechWindowsIntoSubtitleSegments() {
 
 func testSubtitleWindowingDoesNotCascadeImmediately() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 0,
         maxWordsPerSegment: 6,
         segmentTailWords: 2,
         minWordsBetweenWindows: 4,
@@ -148,6 +188,7 @@ func testSubtitleWindowingDoesNotCascadeImmediately() {
 
 func testDuplicateWindowKeepsActiveOriginalEntry() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 0,
         maxWordsPerSegment: 6,
         segmentTailWords: 2,
         minWordsBetweenWindows: 1,
@@ -175,6 +216,7 @@ func testDuplicateWindowKeepsActiveOriginalEntry() {
 
 func testActiveContinuationStripsLastFinalizedPrefix() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 0,
         maxWordsPerSegment: 6,
         segmentTailWords: 2,
         minWordsBetweenWindows: 4,
@@ -316,6 +358,7 @@ func segment(
     text: String,
     startedAt: Date = Date(timeIntervalSince1970: 10),
     finalizedAt: Date? = nil,
+    timeBucket: Int? = nil,
     status: TranscriptSegmentStatus,
     language: LanguageCode = LanguageCode(rawValue: "en-US")
 ) -> TranscriptSegment {
@@ -324,6 +367,7 @@ func segment(
         sourceText: text,
         startedAt: startedAt,
         finalizedAt: finalizedAt,
+        timeBucket: timeBucket,
         language: language,
         status: status
     )
@@ -341,6 +385,19 @@ func testOverlayPresenterUpdatesPartialEntry() {
     expect(entries.count == 1, "same transcript segment should update one overlay entry")
     expect(entries.first?.source == "hello world", "overlay entry should contain latest partial text")
     expect(entries.first?.displayState == .partial, "partial segment should render as partial")
+}
+
+func testOverlayPresenterUpsertsSameTimeBucket() {
+    var presenter = OverlayPresenter()
+    let first = segment(id: UUID(), text: "hello", timeBucket: 3, status: .partial)
+    let second = segment(id: UUID(), text: "hello world", timeBucket: 3, status: .partial)
+
+    _ = presenter.accept(.transcriptUpdated(first))
+    let entries = presenter.accept(.transcriptUpdated(second))
+
+    expect(entries.count == 1, "same audio time bucket should update one overlay entry even with a new segment id")
+    expect(entries.first?.source == "hello world", "time bucket upsert should keep the newest source text")
+    expect(entries.first?.timeBucket == 3, "overlay entry should retain the audio time bucket")
 }
 
 func testOverlayPresenterFinalizedExpiryAndTranslationGrace() {
@@ -781,6 +838,7 @@ testRevisedPartialHypothesisReplacesPreviousText()
 testLongRunningPartialDoesNotAccumulateSnapshots()
 testImmediateDedupe()
 testPauseHoldFinalization()
+testTimeWindowFinalizesStableAudioBucket()
 testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
 testDuplicateWindowKeepsActiveOriginalEntry()
@@ -794,6 +852,7 @@ testPostFinalPartialEchoIsIgnored()
 testPostFinalPartialContinuationUsesOnlyNewTail()
 await testSessionControllerPrepareAndStart()
 testOverlayPresenterUpdatesPartialEntry()
+testOverlayPresenterUpsertsSameTimeBucket()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
 testOverlayPresenterDoesNotCopyPreviousTranslationToNewPartial()
 testOverlayPresenterExpiryAndMaxEntries()
