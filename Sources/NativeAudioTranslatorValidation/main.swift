@@ -79,7 +79,7 @@ func testRevisedPartialHypothesisReplacesPreviousText() {
 }
 
 func testLongRunningPartialDoesNotAccumulateSnapshots() {
-    var stabilizer = TranscriptStabilizer()
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(maxWordsPerSegment: 100))
     _ = stabilizer.accept(.speechPartial(chunk("particularly in asia gets about sixty percent of its oil")))
     _ = stabilizer.accept(.speechPartial(chunk("particularly in asia gets about sixty percent of its oil from the middle east")))
     let events = stabilizer.accept(.speechPartial(chunk(
@@ -107,6 +107,20 @@ func testPauseHoldFinalization() {
 
     let finalized = stabilizer.accept(.audioSilenceWindow(durationMs: 1_000, timestamp: Date(timeIntervalSince1970: 3)))
     expect(finalizedText(from: finalized) == "hello world", "pause plus hold should finalize segment")
+}
+
+func testLongSpeechWindowsIntoSubtitleSegments() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        maxWordsPerSegment: 6,
+        segmentTailWords: 2
+    ))
+
+    let events = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven eight nine"
+    )))
+
+    expect(finalizedText(from: events) == "one two three four five six", "long partial should finalize first subtitle window")
+    expect(updatedSegment(from: events)?.sourceText == "five six seven eight nine", "long partial should carry a small tail into the next subtitle window")
 }
 
 func testInterSegmentDuplicateDrop() {
@@ -581,6 +595,7 @@ testRevisedPartialHypothesisReplacesPreviousText()
 testLongRunningPartialDoesNotAccumulateSnapshots()
 testImmediateDedupe()
 testPauseHoldFinalization()
+testLongSpeechWindowsIntoSubtitleSegments()
 testInterSegmentDuplicateDrop()
 testPostFinalPartialEchoIsIgnored()
 testPostFinalPartialContinuationUsesOnlyNewTail()

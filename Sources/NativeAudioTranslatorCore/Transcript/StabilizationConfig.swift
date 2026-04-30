@@ -3,6 +3,8 @@ public struct StabilizationConfig: Equatable, Sendable {
     public var finalizationHoldMs: Int
     public var restartGapFinalizeMs: Int
     public var minCharsForTranslation: Int
+    public var maxWordsPerSegment: Int
+    public var segmentTailWords: Int
     public var duplicateSimilarityThreshold: Double
     public var duplicateTinyLengthDelta: Int
 
@@ -11,6 +13,8 @@ public struct StabilizationConfig: Equatable, Sendable {
         finalizationHoldMs: Int = 300,
         restartGapFinalizeMs: Int = 900,
         minCharsForTranslation: Int = 3,
+        maxWordsPerSegment: Int = 14,
+        segmentTailWords: Int = 4,
         duplicateSimilarityThreshold: Double = 0.92,
         duplicateTinyLengthDelta: Int = 6
     ) {
@@ -18,6 +22,8 @@ public struct StabilizationConfig: Equatable, Sendable {
         self.finalizationHoldMs = finalizationHoldMs
         self.restartGapFinalizeMs = restartGapFinalizeMs
         self.minCharsForTranslation = minCharsForTranslation
+        self.maxWordsPerSegment = maxWordsPerSegment
+        self.segmentTailWords = segmentTailWords
         self.duplicateSimilarityThreshold = duplicateSimilarityThreshold
         self.duplicateTinyLengthDelta = duplicateTinyLengthDelta
     }

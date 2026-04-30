@@ -88,6 +88,10 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         activeSegment = segment
         lastPartialSnapshot = chunk.text
 
+        if let windowed = windowIfNeeded(segment, chunk: chunk) {
+            return windowed
+        }
+
         return [.segmentUpdated(segment)]
     }
 
@@ -176,6 +180,43 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         }
 
         return false
+    }
+
+    private mutating func windowIfNeeded(
+        _ segment: TranscriptSegment,
+        chunk: SpeechChunk
+    ) -> [TranscriptOutputEvent]? {
+        guard config.maxWordsPerSegment > 0 else {
+            return nil
+        }
+
+        let words = segment.sourceText.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard words.count > config.maxWordsPerSegment else {
+            return nil
+        }
+
+        let windowText = words.prefix(config.maxWordsPerSegment).joined(separator: " ")
+        let tailStart = max(config.maxWordsPerSegment - config.segmentTailWords, 0)
+        let tailText = words.dropFirst(tailStart).joined(separator: " ")
+
+        var window = segment
+        window.sourceText = windowText
+
+        let finalized = finalize(window, finalizedAt: chunk.timestamp)
+
+        if tailText.isEmpty == false, TextNormalization.normalized(tailText) != TextNormalization.normalized(windowText) {
+            let next = TranscriptSegment(
+                sourceText: tailText,
+                startedAt: chunk.timestamp,
+                language: chunk.language,
+                status: .partial
+            )
+            activeSegment = next
+            lastPartialSnapshot = tailText
+            return finalized + [.segmentUpdated(next)]
+        }
+
+        return finalized
     }
 
     private static func meaningfulDelta(from oldValue: String, to newValue: String) -> Bool {
