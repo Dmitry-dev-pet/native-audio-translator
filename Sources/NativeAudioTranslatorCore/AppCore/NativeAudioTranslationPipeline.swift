@@ -269,7 +269,14 @@ public actor NativeAudioTranslationPipeline {
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
                 await renderStableSubtitle(entries: entries, reason: "translation")
                 await runtime.sessionStore.append(segment: segment, translation: translation)
+            } catch is CancellationError {
+                RuntimeLog.append("pipeline.translation.cancelled")
             } catch {
+                if Task.isCancelled {
+                    RuntimeLog.append("pipeline.translation.cancelled")
+                    return
+                }
+
                 RuntimeLog.append("pipeline.translation.error \(error)")
                 LiveStatusLog.write(state: .warning, source: "Translation failed: \(error.localizedDescription)")
                 await runtime.sessionStore.append(SessionEvent(

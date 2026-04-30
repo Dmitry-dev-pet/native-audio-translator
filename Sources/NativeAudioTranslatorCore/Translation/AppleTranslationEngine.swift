@@ -67,6 +67,8 @@ public struct AppleTranslationEngine: Translating {
                 targetLanguage: target,
                 createdAt: Date()
             )
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw TranslationError.backendUnavailable(error.localizedDescription)
         }
