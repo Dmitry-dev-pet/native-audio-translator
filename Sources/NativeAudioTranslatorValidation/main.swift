@@ -455,6 +455,19 @@ func testAppleAvailabilityCheckerReportsWithoutPrompting() async {
     expect(report.blockingIssues.count >= 0, "availability checker should return a structured report")
 }
 
+func testStaticPermissionManager() async {
+    let manager = StaticPermissionManager(
+        screenCaptureAccess: false,
+        speechRecognitionStatus: .denied
+    )
+
+    let screenAccess = await manager.requestScreenCaptureAccess()
+    let speechStatus = await manager.requestSpeechRecognitionAccess()
+
+    expect(screenAccess == false, "static permission manager should return configured screen capture status")
+    expect(speechStatus == .denied, "static permission manager should return configured speech status")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -474,5 +487,6 @@ try await testAppleTranslationEngineStubContract()
 await testOverlayWindowControllerStubState()
 await testNativeAudioTranslatorAssemblyBuildsRuntime()
 await testAppleAvailabilityCheckerReportsWithoutPrompting()
+await testStaticPermissionManager()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, and availability checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, availability, and permission checks passed")
