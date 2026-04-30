@@ -146,6 +146,33 @@ func testSubtitleWindowingDoesNotCascadeImmediately() {
     expect(updatedSegment(from: cascade) != nil, "cooldown should keep updating the active subtitle window")
 }
 
+func testDuplicateWindowKeepsActiveOriginalEntry() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        maxWordsPerSegment: 6,
+        segmentTailWords: 2,
+        minWordsBetweenWindows: 1,
+        minWindowIntervalMs: 0
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven eight",
+        timestamp: Date(timeIntervalSince1970: 1)
+    )))
+    let firstContinuation = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven eight nine",
+        timestamp: Date(timeIntervalSince1970: 2)
+    )))
+    let firstActiveId = updatedSegment(from: firstContinuation)?.id
+
+    let repeatedWindow = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven eight nine ten",
+        timestamp: Date(timeIntervalSince1970: 3)
+    )))
+
+    expect(repeatedWindow.contains(.segmentDropped(reason: .duplicate)) == false, "duplicate subtitle window should not emit a dropped event")
+    expect(updatedSegment(from: repeatedWindow)?.id == firstActiveId, "duplicate subtitle window should keep updating the active original entry")
+}
+
 func testActiveContinuationStripsLastFinalizedPrefix() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
         maxWordsPerSegment: 6,
@@ -705,6 +732,7 @@ testImmediateDedupe()
 testPauseHoldFinalization()
 testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
+testDuplicateWindowKeepsActiveOriginalEntry()
 testActiveContinuationStripsLastFinalizedPrefix()
 testInterSegmentDuplicateDrop()
 testRecentFinalizedDuplicateDrop()

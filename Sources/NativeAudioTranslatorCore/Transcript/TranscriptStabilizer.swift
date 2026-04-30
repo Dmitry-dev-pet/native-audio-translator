@@ -254,6 +254,14 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         var window = segment
         window.sourceText = windowText
 
+        if isDuplicateWindow(windowText) {
+            activeSegment = segment
+            lastPartialSnapshot = chunk.text
+            lastWindowedAt = chunk.timestamp
+            wordsSinceLastWindow = wordCount(in: segment.sourceText)
+            return [.segmentUpdated(segment)]
+        }
+
         let finalized = finalize(window, finalizedAt: chunk.timestamp)
         lastWindowedAt = chunk.timestamp
         wordsSinceLastWindow = 0
@@ -272,6 +280,21 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         }
 
         return finalized
+    }
+
+    private func isDuplicateWindow(_ text: String) -> Bool {
+        let normalizedText = TextNormalization.normalized(text)
+
+        guard normalizedText.isEmpty == false else {
+            return true
+        }
+
+        if let lastFinalizedSegment,
+           duplicateFilter.isDuplicate(text, of: lastFinalizedSegment.sourceText) {
+            return true
+        }
+
+        return recentFinalizedTexts.contains(normalizedText)
     }
 
     private func wordCount(in text: String) -> Int {
