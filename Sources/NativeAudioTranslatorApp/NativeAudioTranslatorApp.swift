@@ -34,6 +34,36 @@ struct NativeAudioTranslatorApp: App {
                     .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
+                Divider()
+
+                Picker(
+                    "Речь",
+                    selection: Binding(
+                        get: { model.selectedSourceLanguage },
+                        set: { model.setSourceLanguage($0) }
+                    )
+                ) {
+                    ForEach(MenuBarModel.sourceLanguageOptions) { option in
+                        Text(option.title).tag(option.code)
+                    }
+                }
+                .disabled(model.isRunning)
+
+                Picker(
+                    "Перевод",
+                    selection: Binding(
+                        get: { model.selectedTargetLanguage },
+                        set: { model.setTargetLanguage($0) }
+                    )
+                ) {
+                    ForEach(MenuBarModel.targetLanguageOptions) { option in
+                        Text(option.title).tag(option.code)
+                    }
+                }
+                .disabled(model.isRunning)
+
+                Divider()
+
                 Button("Проверить статус") {
                     model.refreshStatus()
                 }
@@ -73,18 +103,45 @@ struct NativeAudioTranslatorApp: App {
                 }
             }
             .padding(12)
-            .frame(width: 260)
+            .frame(width: 340)
         }
     }
 }
 
 @MainActor
 private final class MenuBarModel: ObservableObject {
+    struct LanguageOption: Identifiable {
+        var code: String
+        var title: String
+
+        var id: String { code }
+    }
+
+    static let sourceLanguageOptions = [
+        LanguageOption(code: "en-US", title: "English (US)"),
+        LanguageOption(code: "en-GB", title: "English (UK)"),
+        LanguageOption(code: "es-ES", title: "Español"),
+        LanguageOption(code: "fr-FR", title: "Français"),
+        LanguageOption(code: "de-DE", title: "Deutsch"),
+        LanguageOption(code: "it-IT", title: "Italiano")
+    ]
+
+    static let targetLanguageOptions = [
+        LanguageOption(code: "ru-RU", title: "Русский"),
+        LanguageOption(code: "en-US", title: "English"),
+        LanguageOption(code: "es-ES", title: "Español"),
+        LanguageOption(code: "fr-FR", title: "Français"),
+        LanguageOption(code: "de-DE", title: "Deutsch"),
+        LanguageOption(code: "it-IT", title: "Italiano")
+    ]
+
     @Published var status = "Готово к настройке"
     @Published var isRunning = false
     @Published var liveState = ""
     @Published var liveSource = ""
     @Published var liveTranslation = ""
+    @Published var selectedSourceLanguage = "en-US"
+    @Published var selectedTargetLanguage = "ru-RU"
 
     private let runtime: NativeAudioTranslatorRuntime
     private let pipeline: NativeAudioTranslationPipeline
@@ -129,14 +186,34 @@ private final class MenuBarModel: ObservableObject {
         Task {
             do {
                 let settings = try await runtime.settingsStore.load()
+                selectedSourceLanguage = settings.sourceLanguage.rawValue
+                selectedTargetLanguage = settings.targetLanguage.rawValue
                 let report = await runtime.availabilityChecker.report(settings: settings)
                 Self.writeStatusLog(report)
                 status = Self.describe(report)
             } catch {
                 Self.writeStatusLog(error: error)
-                status = "Status error: \(error.localizedDescription)"
+                status = Self.userFacingError(prefix: "Не удалось проверить статус", error: error)
             }
         }
+    }
+
+    func setSourceLanguage(_ code: String) {
+        guard selectedSourceLanguage != code else {
+            return
+        }
+
+        selectedSourceLanguage = code
+        saveLanguageSettings()
+    }
+
+    func setTargetLanguage(_ code: String) {
+        guard selectedTargetLanguage != code else {
+            return
+        }
+
+        selectedTargetLanguage = code
+        saveLanguageSettings()
     }
 
     func openScreenRecordingSettings() {
@@ -155,7 +232,7 @@ private final class MenuBarModel: ObservableObject {
                 status = "Сессия готова"
                 Self.appendRuntimeLog("prepare.done")
             } catch {
-                status = "Prepare error: \(error.localizedDescription)"
+                status = Self.userFacingError(prefix: "Не удалось подготовить сессию", error: error)
                 Self.appendRuntimeLog("prepare.error \(error)")
             }
         }
@@ -174,12 +251,13 @@ private final class MenuBarModel: ObservableObject {
                 }
 
                 Self.appendRuntimeLog("start.selectedSource id=\(source.id) name=\(source.displayName)")
+                LiveStatusLog.clear()
                 try await pipeline.start(source: source)
                 isRunning = true
-                status = "Слушаем: \(source.displayName)"
+                status = "Слушаем \(Self.languageTitle(selectedSourceLanguage, in: Self.sourceLanguageOptions)) -> \(Self.languageTitle(selectedTargetLanguage, in: Self.targetLanguageOptions))"
                 Self.appendRuntimeLog("start.done source=\(source.id)")
             } catch {
-                status = "Start error: \(error.localizedDescription)"
+                status = Self.userFacingError(prefix: "Не удалось стартовать", error: error)
                 Self.appendRuntimeLog("start.error \(error)")
             }
         }
@@ -192,6 +270,21 @@ private final class MenuBarModel: ObservableObject {
             isRunning = false
             status = "Остановлено"
             Self.appendRuntimeLog("stop.done")
+        }
+    }
+
+    private func saveLanguageSettings() {
+        Task {
+            do {
+                var settings = try await runtime.settingsStore.load()
+                settings.sourceLanguage = LanguageCode(rawValue: selectedSourceLanguage)
+                settings.targetLanguage = LanguageCode(rawValue: selectedTargetLanguage)
+                try await runtime.settingsStore.save(settings)
+                Self.appendRuntimeLog("settings.languages source=\(selectedSourceLanguage) target=\(selectedTargetLanguage)")
+                refreshStatus()
+            } catch {
+                status = Self.userFacingError(prefix: "Не удалось сохранить языки", error: error)
+            }
         }
     }
 
@@ -269,14 +362,15 @@ private final class MenuBarModel: ObservableObject {
 
     private static func describe(_ report: AvailabilityReport) -> String {
         if let firstBlocking = report.blockingIssues.first {
-            return "Блокер: \(firstBlocking.code.rawValue). Нажми настройки ниже."
+            return "Блокер: \(localizedIssue(firstBlocking))."
         }
 
         if report.warnings.isEmpty == false {
-            return "Можно стартовать. Warning: \(report.warnings.map(\.code.rawValue).joined(separator: ", "))"
+            let warnings = report.warnings.map(localizedIssue).joined(separator: "; ")
+            return "Можно стартовать. \(warnings)"
         }
 
-        return "Готово: capture \(report.captureStatus), speech \(report.speechStatus)"
+        return "Готово: системный звук и речь доступны"
     }
 
     private static func describeLiveState(_ state: String) -> String {
@@ -300,6 +394,82 @@ private final class MenuBarModel: ObservableObject {
         value
             .replacingOccurrences(of: "\\n", with: "\n")
             .replacingOccurrences(of: "\\\\", with: "\\")
+    }
+
+    private static func languageTitle(_ code: String, in options: [LanguageOption]) -> String {
+        options.first { $0.code == code }?.title ?? code
+    }
+
+    private static func localizedIssue(_ issue: AvailabilityIssue) -> String {
+        switch issue.code {
+        case .screenCapturePermissionMissing:
+            return "нужно разрешить Screen Recording"
+        case .speechPermissionMissing:
+            return "нужно разрешить Speech Recognition"
+        case .onDeviceSpeechMissing:
+            return "локальная модель речи не найдена, возможна сеть"
+        case .translationPackMissing:
+            return "локальный пакет перевода не скачан, возможен сетевой fallback"
+        case .unsupportedLanguagePair:
+            return "эта языковая пара пока не поддерживается"
+        case .unsupportedSystemVersion:
+            return "нужна более новая macOS для Apple Translation"
+        case .captureUnavailable:
+            return "системный аудиозахват недоступен"
+        }
+    }
+
+    private static func userFacingError(prefix: String, error: Error) -> String {
+        if let error = error as? SpeechRecognitionError {
+            return "\(prefix): \(describeSpeechError(error))"
+        }
+
+        if let error = error as? AudioCaptureError {
+            return "\(prefix): \(describeAudioError(error))"
+        }
+
+        if let error = error as? TranslationError {
+            return "\(prefix): \(describeTranslationError(error))"
+        }
+
+        return "\(prefix): \(error.localizedDescription)"
+    }
+
+    private static func describeSpeechError(_ error: SpeechRecognitionError) -> String {
+        switch error {
+        case .permissionMissing:
+            return "нет разрешения Speech Recognition"
+        case let .unsupportedLanguage(language):
+            return "язык речи \(language.rawValue) не поддерживается"
+        case let .onDeviceRecognitionUnavailable(language):
+            return "для \(language.rawValue) не скачана локальная модель речи"
+        case .recognitionNotStarted:
+            return "распознавание ещё не запущено"
+        case let .backendUnavailable(message):
+            return "движок речи недоступен: \(message)"
+        }
+    }
+
+    private static func describeAudioError(_ error: AudioCaptureError) -> String {
+        switch error {
+        case .backendUnavailable:
+            return "ScreenCaptureKit недоступен или нет Screen Recording"
+        case let .sourceUnavailable(source):
+            return "источник \(source.displayName) недоступен"
+        case .unsupportedFormat:
+            return "формат аудио пока не поддерживается"
+        }
+    }
+
+    private static func describeTranslationError(_ error: TranslationError) -> String {
+        switch error {
+        case let .backendUnavailable(message):
+            return "перевод недоступен: \(message)"
+        case let .unsupportedLanguagePair(source, target):
+            return "пара \(source.rawValue) -> \(target.rawValue) не поддерживается"
+        case .emptySourceText:
+            return "нет текста для перевода"
+        }
     }
 
     private static func writeStatusLog(_ report: AvailabilityReport) {
