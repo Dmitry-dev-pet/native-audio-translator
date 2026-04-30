@@ -4,6 +4,16 @@ public struct OverlapStripper: Sendable {
     public init() {}
 
     public func preparePartialText(current: String, incoming: String) -> String {
+        let incomingTrimmed = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentNormalized = TextNormalization.normalized(current)
+        let incomingNormalized = TextNormalization.normalized(incomingTrimmed)
+
+        // Apple Speech partials are usually full hypothesis snapshots, not deltas.
+        // If the new hypothesis extends the current one, prefer it as the source of truth.
+        if currentNormalized.isEmpty || incomingNormalized.hasPrefix(currentNormalized) {
+            return incomingTrimmed
+        }
+
         let stripped = stripOverlap(current: current, incoming: incoming)
         let joined: String
 

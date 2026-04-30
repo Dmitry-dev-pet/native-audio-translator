@@ -53,6 +53,18 @@ func testOverlapStripping() {
     expect(updatedSegment(from: events)?.sourceText == "hello world", "partial overlap should append only new tail")
 }
 
+func testGrowingPartialHypothesisReplacesPreviousText() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechPartial(chunk("Hello")))
+    _ = stabilizer.accept(.speechPartial(chunk("Hello this is")))
+    let events = stabilizer.accept(.speechPartial(chunk("Hello this is a live speech recognition test")))
+
+    expect(
+        updatedSegment(from: events)?.sourceText == "Hello this is a live speech recognition test",
+        "growing Apple Speech partial hypotheses should replace the previous snapshot"
+    )
+}
+
 func testImmediateDedupe() {
     var stabilizer = TranscriptStabilizer()
     let events = stabilizer.accept(.speechPartial(chunk("we can we can start")))
@@ -513,6 +525,7 @@ func testNativeAudioTranslationPipelinePrepare() async throws {
 }
 
 testOverlapStripping()
+testGrowingPartialHypothesisReplacesPreviousText()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testInterSegmentDuplicateDrop()
