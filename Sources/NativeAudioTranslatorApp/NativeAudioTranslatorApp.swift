@@ -82,6 +82,8 @@ private final class MenuBarModel: ObservableObject {
 
         self.runtime = runtime
         self.pipeline = NativeAudioTranslationPipeline(runtime: runtime)
+
+        refreshStatus()
     }
 
     func requestPermissions() {
@@ -100,6 +102,7 @@ private final class MenuBarModel: ObservableObject {
                 Self.writeStatusLog(report)
                 status = Self.describe(report)
             } catch {
+                Self.writeStatusLog(error: error)
                 status = "Status error: \(error.localizedDescription)"
             }
         }
@@ -180,6 +183,15 @@ private final class MenuBarModel: ObservableObject {
             "warnings=\(report.warnings.map(\.code.rawValue).joined(separator: ","))"
         ]
         let text = lines.joined(separator: "\n") + "\n"
+        try? text.write(
+            to: URL(fileURLWithPath: "/tmp/native-audio-translator-app-status.log"),
+            atomically: true,
+            encoding: .utf8
+        )
+    }
+
+    private static func writeStatusLog(error: Error) {
+        let text = "statusError=\(error.localizedDescription)\n"
         try? text.write(
             to: URL(fileURLWithPath: "/tmp/native-audio-translator-app-status.log"),
             atomically: true,
