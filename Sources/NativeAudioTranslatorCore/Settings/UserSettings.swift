@@ -16,7 +16,7 @@ public struct UserSettings: Equatable, Sendable {
         processingMode: ProcessingMode = .preferOnDevice,
         pauseThresholdMs: Int = 700,
         subtitleExpiryMs: Int = 6_000,
-        maxVisibleEntries: Int = 5,
+        maxVisibleEntries: Int = 0,
         sourceMaxLines: Int = 2,
         translationMaxLines: Int = 3
     ) {

@@ -4,7 +4,7 @@ public struct OverlayPresentationConfig: Equatable, Sendable {
     public var translationGraceMs: Int
 
     public init(
-        maxVisibleEntries: Int = 5,
+        maxVisibleEntries: Int = 0,
         subtitleExpiryMs: Int = 6_000,
         translationGraceMs: Int = 1_500
     ) {

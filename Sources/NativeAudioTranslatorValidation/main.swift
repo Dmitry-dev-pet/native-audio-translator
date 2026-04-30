@@ -362,6 +362,32 @@ func testOverlayPresenterExpiryAndMaxEntries() {
     expect(visible.map(\.source) == ["three"], "overlay expiry should remove expired entries")
 }
 
+func testOverlayPresenterCanKeepSessionHistoryWithoutLimit() {
+    var presenter = OverlayPresenter(config: OverlayPresentationConfig(
+        maxVisibleEntries: 0,
+        subtitleExpiryMs: 1_000,
+        translationGraceMs: 0
+    ))
+
+    for index in 1...7 {
+        _ = presenter.accept(.transcriptFinalized(segment(
+            text: "segment \(index)",
+            startedAt: Date(timeIntervalSince1970: Double(index)),
+            finalizedAt: Date(timeIntervalSince1970: Double(index)),
+            status: .finalized
+        )))
+    }
+
+    let entries = presenter.accept(.transcriptFinalized(segment(
+        text: "segment 8",
+        startedAt: Date(timeIntervalSince1970: 8),
+        finalizedAt: Date(timeIntervalSince1970: 8),
+        status: .finalized
+    )))
+
+    expect(entries.map(\.source) == (1...8).map { "segment \($0)" }, "zero visible entry limit should keep full session history")
+}
+
 func testTranslationCacheNormalizesLookup() {
     var cache = TranslationCache(config: TranslationCacheConfig(maxEntries: 4, ttlSeconds: 60))
     let target = LanguageCode(rawValue: "ru-RU")
@@ -689,6 +715,7 @@ testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
 testOverlayPresenterDoesNotCopyPreviousTranslationToNewPartial()
 testOverlayPresenterExpiryAndMaxEntries()
+testOverlayPresenterCanKeepSessionHistoryWithoutLimit()
 testTranslationCacheNormalizesLookup()
 testTranslationCacheSeparatesTargetLanguages()
 testTranslationCacheTTLAndLimit()

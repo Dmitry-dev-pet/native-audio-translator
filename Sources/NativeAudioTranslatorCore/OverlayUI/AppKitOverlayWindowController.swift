@@ -47,7 +47,7 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
     func render(entries: [OverlayEntry]) {
         ensurePanel()
         hostingView?.rootView = OverlayContentView(entries: entries)
-        resizeToContent()
+        resizeToFixedFrame()
     }
 
     private func ensurePanel() {
@@ -57,7 +57,7 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
 
         let rootView = OverlayContentView(entries: [])
         let hostingView = NSHostingView(rootView: rootView)
-        hostingView.frame = NSRect(x: 0, y: 0, width: 520, height: 160)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 1_080, height: 460)
 
         let panel = NSPanel(
             contentRect: hostingView.frame,
@@ -86,15 +86,14 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
         self.panel = panel
     }
 
-    private func resizeToContent() {
+    private func resizeToFixedFrame() {
         guard let panel, let hostingView else {
             return
         }
 
-        let targetSize = hostingView.fittingSize
-        let width = min(max((screenFrameWidth() ?? 860) * 0.90, 760), 1_320)
-        let height = min(max(targetSize.height, 176), 620)
         let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        let width = min(max((screenFrame?.width ?? screenFrameWidth() ?? 860) * 0.90, 760), 1_320)
+        let height = min(max((screenFrame?.height ?? 720) * 0.34, 360), 560)
         let origin: NSPoint
 
         if let screenFrame {
@@ -119,6 +118,7 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
 private struct OverlayContentView: View {
     var entries: [OverlayEntry]
     private let contentFont = Font.system(size: 17, weight: .semibold, design: .rounded)
+    private let scrollAnchorId = "subtitle-scroll-bottom"
 
     var body: some View {
         let visibleEntries = displayEntries(from: entries)
@@ -127,7 +127,7 @@ private struct OverlayContentView: View {
         VStack(spacing: 10) {
             if let currentEntry = visibleEntries.last {
                 HStack(alignment: .bottom, spacing: 12) {
-                    subtitlePane(title: "Оригинал") {
+                    subtitlePane(title: "Оригинал", scrollTarget: currentEntry.id) {
                         VStack(spacing: 4) {
                             historyRows(
                                 entries: historyEntries,
@@ -139,7 +139,7 @@ private struct OverlayContentView: View {
                         }
                     }
 
-                    subtitlePane(title: "Перевод", isPrimary: true) {
+                    subtitlePane(title: "Перевод", isPrimary: true, scrollTarget: currentEntry.id) {
                         VStack(spacing: 4) {
                             historyRows(
                                 entries: historyEntries,
@@ -152,6 +152,7 @@ private struct OverlayContentView: View {
                         }
                     }
                 }
+                .frame(maxHeight: .infinity)
             } else {
                 Text("Ожидаю речь")
                     .font(contentFont)
@@ -161,19 +162,19 @@ private struct OverlayContentView: View {
         }
         .padding(.horizontal, 32)
         .padding(.vertical, 18)
-        .frame(maxWidth: 1_320, alignment: .center)
+        .frame(maxWidth: 1_320, maxHeight: .infinity, alignment: .center)
         .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.white.opacity(0.08), lineWidth: 1)
         )
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func subtitlePane<Content: View>(
         title: String,
         isPrimary: Bool = false,
-        @ViewBuilder content: () -> Content
+        scrollTarget: UUID,
+        @ViewBuilder content: @escaping () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title.uppercased())
@@ -181,9 +182,23 @@ private struct OverlayContentView: View {
                 .tracking(0.8)
                 .foregroundStyle(.white.opacity(isPrimary ? 0.54 : 0.38))
 
-            content()
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    content()
+                    Color.clear
+                        .frame(height: 1)
+                        .id(scrollAnchorId)
+                }
+                .scrollIndicators(.visible)
+                .onAppear {
+                    proxy.scrollTo(scrollAnchorId, anchor: .bottom)
+                }
+                .onChange(of: scrollTarget) {
+                    proxy.scrollTo(scrollAnchorId, anchor: .bottom)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .bottomLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.black.opacity(isPrimary ? 0.32 : 0.20), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -292,7 +307,7 @@ private struct OverlayContentView: View {
     private func displayEntries(from entries: [OverlayEntry]) -> [OverlayEntry] {
         var deduped: [OverlayEntry] = []
 
-        for entry in entries.suffix(8) {
+        for entry in entries {
             if let last = deduped.last,
                isVisuallyDuplicate(last, entry) {
                 deduped[deduped.count - 1] = entry
@@ -301,7 +316,7 @@ private struct OverlayContentView: View {
             }
         }
 
-        return Array(deduped.suffix(5))
+        return deduped
     }
 
     private func isVisuallyDuplicate(_ lhs: OverlayEntry, _ rhs: OverlayEntry) -> Bool {

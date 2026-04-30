@@ -118,7 +118,6 @@ public struct OverlayPresenter: OverlayPresenting {
 
     private mutating func trimToVisibleLimit() {
         guard config.maxVisibleEntries > 0 else {
-            entries.removeAll()
             return
         }
 

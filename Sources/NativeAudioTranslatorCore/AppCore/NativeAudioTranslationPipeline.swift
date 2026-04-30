@@ -43,6 +43,7 @@ public actor NativeAudioTranslationPipeline {
         lastLiveTranslationText = ""
         lastLiveTranslationSegmentId = nil
         lastStableSubtitleRenderedAt = nil
+        runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
         RuntimeLog.append("pipeline.start.begin source=\(source.id)")
 
         let frames = try await runtime.audioCapture.start(source: source)
