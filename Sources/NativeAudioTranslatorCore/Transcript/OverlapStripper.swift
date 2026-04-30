@@ -14,6 +14,10 @@ public struct OverlapStripper: Sendable {
             return incomingTrimmed
         }
 
+        if TextNormalization.similarity(currentNormalized, incomingNormalized) >= 0.55 {
+            return incomingTrimmed
+        }
+
         let stripped = stripOverlap(current: current, incoming: incoming)
         let joined: String
 
@@ -39,6 +43,10 @@ public struct OverlapStripper: Sendable {
         }
 
         return preparePartialText(current: current, incoming: final)
+    }
+
+    public func prepareContinuationText(previous: String, incoming: String) -> String {
+        stripOverlap(current: previous, incoming: incoming)
     }
 
     private func stripOverlap(current: String, incoming: String) -> String {

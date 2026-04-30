@@ -48,7 +48,17 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
 
     private mutating func acceptPartial(_ chunk: SpeechChunk) -> [TranscriptOutputEvent] {
         let current = activeSegment
-        let overlappedText = overlapStripper.preparePartialText(current: current?.sourceText ?? "", incoming: chunk.text)
+        let overlappedText: String
+
+        if current == nil, let lastFinalizedSegment {
+            overlappedText = overlapStripper.prepareContinuationText(
+                previous: lastFinalizedSegment.sourceText,
+                incoming: chunk.text
+            )
+        } else {
+            overlappedText = overlapStripper.preparePartialText(current: current?.sourceText ?? "", incoming: chunk.text)
+        }
+
         let nextText = duplicateFilter.removeImmediateRepeatedWords(in: overlappedText)
 
         guard TextNormalization.normalized(nextText).isEmpty == false else {

@@ -65,6 +65,19 @@ func testGrowingPartialHypothesisReplacesPreviousText() {
     )
 }
 
+func testRevisedPartialHypothesisReplacesPreviousText() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechPartial(chunk("particularly in asia gets about sixty percent of its oil")))
+    let events = stabilizer.accept(.speechPartial(chunk(
+        "particularly asia gets about sixty percent of its oil from the middle east region"
+    )))
+
+    expect(
+        updatedSegment(from: events)?.sourceText == "particularly asia gets about sixty percent of its oil from the middle east region",
+        "revised Apple Speech partial hypotheses should replace similar previous snapshots"
+    )
+}
+
 func testImmediateDedupe() {
     var stabilizer = TranscriptStabilizer()
     let events = stabilizer.accept(.speechPartial(chunk("we can we can start")))
@@ -97,6 +110,21 @@ func testPostFinalPartialEchoIsIgnored() {
 
     let echo = stabilizer.accept(.speechPartial(chunk("hello world", timestamp: Date(timeIntervalSince1970: 3))))
     expect(echo.isEmpty, "post-final duplicate partial should not open a new segment")
+}
+
+func testPostFinalPartialContinuationUsesOnlyNewTail() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechPartial(chunk("hello world")))
+    _ = stabilizer.accept(.audioSilenceWindow(durationMs: 1_000, timestamp: Date(timeIntervalSince1970: 2)))
+
+    let continuation = stabilizer.accept(.speechPartial(chunk(
+        "hello world and welcome back",
+        timestamp: Date(timeIntervalSince1970: 3)
+    )))
+    expect(
+        updatedSegment(from: continuation)?.sourceText == "and welcome back",
+        "post-final growing partial should continue with only the new tail"
+    )
 }
 
 func testSessionControllerPrepareAndStart() async {
@@ -535,10 +563,12 @@ func testNativeAudioTranslationPipelinePrepare() async throws {
 
 testOverlapStripping()
 testGrowingPartialHypothesisReplacesPreviousText()
+testRevisedPartialHypothesisReplacesPreviousText()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testInterSegmentDuplicateDrop()
 testPostFinalPartialEchoIsIgnored()
+testPostFinalPartialContinuationUsesOnlyNewTail()
 await testSessionControllerPrepareAndStart()
 testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
