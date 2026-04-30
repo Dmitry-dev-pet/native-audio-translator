@@ -27,6 +27,16 @@ chmod +x "${MACOS_DIR}/${PRODUCT_NAME}"
 
 ensure_signing_identity() {
   if security find-identity -v -p codesigning "${SIGNING_KEYCHAIN}" 2>/dev/null | grep -q "${SIGNING_IDENTITY}"; then
+    if security unlock-keychain -p "${SIGNING_PASSWORD}" "${SIGNING_KEYCHAIN}" 2>/dev/null; then
+      return
+    fi
+
+    rm -f "${SIGNING_KEYCHAIN}"
+  else
+    rm -f "${SIGNING_KEYCHAIN}"
+  fi
+
+  if security find-identity -v -p codesigning "${SIGNING_KEYCHAIN}" 2>/dev/null | grep -q "${SIGNING_IDENTITY}"; then
     return
   fi
 
@@ -53,7 +63,6 @@ basicConstraints = critical, CA:false
 subjectKeyIdentifier = hash
 EOF
 
-  rm -f "${SIGNING_KEYCHAIN}"
   openssl req -newkey rsa:2048 -nodes -x509 -days 3650 \
     -config "${openssl_config}" \
     -extensions v3_req \
@@ -82,12 +91,18 @@ EOF
 
 if command -v codesign >/dev/null 2>&1; then
   ensure_signing_identity
+  security unlock-keychain -p "${SIGNING_PASSWORD}" "${SIGNING_KEYCHAIN}" >&2
+  security set-key-partition-list \
+    -S apple-tool:,apple:,codesign: \
+    -s \
+    -k "${SIGNING_PASSWORD}" \
+    "${SIGNING_KEYCHAIN}" >&2
   security list-keychains -d user -s \
     "${SIGNING_KEYCHAIN}" \
     "${HOME}/Library/Keychains/login.keychain-db" \
     /Library/Keychains/System.keychain >&2
   xattr -cr "${APP_DIR}"
-  codesign --force --sign "${SIGNING_IDENTITY}" "${APP_DIR}" >&2
+  codesign --force --sign "${SIGNING_IDENTITY}" --keychain "${SIGNING_KEYCHAIN}" "${APP_DIR}" >&2
 fi
 
 echo "${APP_DIR}"

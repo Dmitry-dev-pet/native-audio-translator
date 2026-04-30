@@ -62,6 +62,8 @@ private final class MenuBarModel: ObservableObject {
 
     private let runtime: NativeAudioTranslatorRuntime
     private let pipeline: NativeAudioTranslationPipeline
+    private var commandTimer: Timer?
+    private var lastCommand = ""
 
     init() {
         let settings = UserSettings(
@@ -84,6 +86,7 @@ private final class MenuBarModel: ObservableObject {
         self.pipeline = NativeAudioTranslationPipeline(runtime: runtime)
 
         refreshStatus()
+        startCommandWatcher()
     }
 
     func requestPermissions() {
@@ -163,6 +166,41 @@ private final class MenuBarModel: ObservableObject {
             isRunning = false
             status = "Остановлено"
             Self.appendRuntimeLog("stop.done")
+        }
+    }
+
+    private func startCommandWatcher() {
+        commandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.pollCommandFile()
+            }
+        }
+    }
+
+    private func pollCommandFile() {
+        let url = URL(fileURLWithPath: "/tmp/native-audio-translator-command")
+        guard let command = try? String(contentsOf: url, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            command.isEmpty == false,
+            command != lastCommand
+        else {
+            return
+        }
+
+        lastCommand = command
+        Self.appendRuntimeLog("command.received \(command)")
+
+        switch command {
+        case "prepare":
+            prepare()
+        case "start":
+            start()
+        case "stop":
+            stop()
+        case "status":
+            refreshStatus()
+        default:
+            Self.appendRuntimeLog("command.unknown \(command)")
         }
     }
 
