@@ -93,7 +93,7 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
 
         let targetSize = hostingView.fittingSize
         let width = min(max((screenFrameWidth() ?? 860) * 0.72, 560), 920)
-        let height = min(max(targetSize.height, 112), 240)
+        let height = min(max(targetSize.height, 148), 320)
         let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         let origin: NSPoint
 
@@ -120,19 +120,35 @@ private struct OverlayContentView: View {
     var entries: [OverlayEntry]
 
     var body: some View {
-        VStack(spacing: 8) {
-            if let entry = entries.last {
-                if entry.source.isEmpty == false {
-                    Text(entry.source)
+        VStack(spacing: 9) {
+            let memoryEntries = Array(entries.dropLast().suffix(2))
+            if memoryEntries.isEmpty == false {
+                VStack(spacing: 4) {
+                    ForEach(memoryEntries) { entry in
+                        if let translation = entry.translation, translation.isEmpty == false {
+                            Text(translation)
+                                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.46))
+                                .multilineTextAlignment(.center)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .padding(.bottom, 2)
+            }
+
+            if let currentEntry = entries.last {
+                if currentEntry.source.isEmpty == false {
+                    Text(currentEntry.source)
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.58))
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
                 }
 
-                Text(displayTranslation(for: entry))
+                Text(displayTranslation(for: currentEntry))
                     .font(.system(size: 27, weight: .bold, design: .rounded))
-                    .foregroundStyle(translationColor(for: entry))
+                    .foregroundStyle(translationColor(for: currentEntry))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1)
