@@ -141,8 +141,21 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
     }
 
     private mutating func finalize(_ segment: TranscriptSegment, finalizedAt: Date) -> [TranscriptOutputEvent] {
+        var candidate = segment
+        if let lastFinalizedSegment {
+            if isContainedDuplicate(candidate.sourceText, in: lastFinalizedSegment.sourceText) {
+                activeSegment = nil
+                return [.segmentDropped(reason: .duplicate)]
+            }
+
+            candidate.sourceText = trimFinalizedOverlap(
+                candidate.sourceText,
+                previous: lastFinalizedSegment.sourceText
+            )
+        }
+
         if let dropReason = finalizationPolicy.dropReason(
-            for: segment,
+            for: candidate,
             lastFinalizedSegment: lastFinalizedSegment,
             duplicateFilter: duplicateFilter
         ) {
@@ -150,13 +163,19 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return [.segmentDropped(reason: dropReason)]
         }
 
-        let normalizedText = TextNormalization.normalized(segment.sourceText)
+        let normalizedText = TextNormalization.normalized(candidate.sourceText)
         if recentFinalizedTexts.contains(normalizedText) {
             activeSegment = nil
             return [.segmentDropped(reason: .duplicate)]
         }
 
-        var finalized = segment
+        if let lastFinalizedSegment,
+           isContainedDuplicate(candidate.sourceText, in: lastFinalizedSegment.sourceText) {
+            activeSegment = nil
+            return [.segmentDropped(reason: .duplicate)]
+        }
+
+        var finalized = candidate
         finalized.status = .finalized
         finalized.finalizedAt = finalizedAt
         activeSegment = nil
@@ -164,6 +183,41 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         rememberFinalizedText(normalizedText)
         lastPartialSnapshot = nil
         return [.segmentFinalized(finalized)]
+    }
+
+    private func trimFinalizedOverlap(_ text: String, previous: String) -> String {
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let previousWords = previous.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let normalizedPreviousWords = previousWords.map(TextNormalization.normalized)
+        let maxOverlap = min(words.count, previousWords.count, 16)
+
+        guard maxOverlap > 0 else {
+            return text
+        }
+
+        for overlapSize in stride(from: maxOverlap, through: 3, by: -1) {
+            let currentHead = words.prefix(overlapSize).map(TextNormalization.normalized)
+            let previousTail = normalizedPreviousWords.suffix(overlapSize)
+
+            if Array(previousTail) == currentHead {
+                let trimmed = words.dropFirst(overlapSize).joined(separator: " ")
+                return trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        for overlapSize in stride(from: maxOverlap, through: 4, by: -1) {
+            let currentHead = words.prefix(overlapSize).map(TextNormalization.normalized)
+
+            for start in 0...max(previousWords.count - overlapSize, 0) {
+                let previousSlice = Array(normalizedPreviousWords[start..<start + overlapSize])
+                if previousSlice == currentHead {
+                    let trimmed = words.dropFirst(overlapSize).joined(separator: " ")
+                    return trimmed.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+        }
+
+        return text
     }
 
     private mutating func rememberFinalizedText(_ normalizedText: String) {
@@ -294,7 +348,23 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return true
         }
 
+        if let lastFinalizedSegment,
+           isContainedDuplicate(text, in: lastFinalizedSegment.sourceText) {
+            return true
+        }
+
         return recentFinalizedTexts.contains(normalizedText)
+    }
+
+    private func isContainedDuplicate(_ text: String, in previous: String) -> Bool {
+        let normalizedText = TextNormalization.normalized(text)
+        let normalizedPrevious = TextNormalization.normalized(previous)
+
+        guard normalizedText.count >= 24 else {
+            return false
+        }
+
+        return normalizedPrevious.contains(normalizedText)
     }
 
     private func wordCount(in text: String) -> Int {

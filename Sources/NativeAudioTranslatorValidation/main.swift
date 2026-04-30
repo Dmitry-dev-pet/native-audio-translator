@@ -194,6 +194,57 @@ func testActiveContinuationStripsLastFinalizedPrefix() {
     expect(updated == "seven eight nine ten eleven twelve", "active continuation should strip the last finalized subtitle prefix")
 }
 
+func testFinalizedOverlapStripsPreviousTail() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechFinal(chunk(
+        "alpha beta gamma delta epsilon",
+        status: .final,
+        timestamp: Date(timeIntervalSince1970: 1)
+    )))
+
+    let continuation = stabilizer.accept(.speechFinal(chunk(
+        "gamma delta epsilon zeta eta theta",
+        status: .final,
+        timestamp: Date(timeIntervalSince1970: 2)
+    )))
+
+    expect(finalizedText(from: continuation) == "zeta eta theta", "finalized segment should strip overlap with previous finalized tail")
+}
+
+func testFinalizedOverlapStripsPreviousMiddle() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechFinal(chunk(
+        "alpha beta gamma delta epsilon zeta eta theta",
+        status: .final,
+        timestamp: Date(timeIntervalSince1970: 1)
+    )))
+
+    let continuation = stabilizer.accept(.speechFinal(chunk(
+        "gamma delta epsilon zeta iota kappa lambda",
+        status: .final,
+        timestamp: Date(timeIntervalSince1970: 2)
+    )))
+
+    expect(finalizedText(from: continuation) == "iota kappa lambda", "finalized segment should strip overlap with any previous finalized phrase")
+}
+
+func testContainedFinalizedSegmentIsDropped() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechFinal(chunk(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+        status: .final,
+        timestamp: Date(timeIntervalSince1970: 1)
+    )))
+
+    let repeated = stabilizer.accept(.speechFinal(chunk(
+        "gamma delta epsilon zeta eta theta",
+        status: .final,
+        timestamp: Date(timeIntervalSince1970: 2)
+    )))
+
+    expect(repeated == [.segmentDropped(reason: .duplicate)], "finalized segment contained in previous final should be dropped")
+}
+
 func testInterSegmentDuplicateDrop() {
     var stabilizer = TranscriptStabilizer()
     _ = stabilizer.accept(.speechFinal(chunk("hello world", status: .final, timestamp: Date(timeIntervalSince1970: 1))))
@@ -734,6 +785,9 @@ testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
 testDuplicateWindowKeepsActiveOriginalEntry()
 testActiveContinuationStripsLastFinalizedPrefix()
+testFinalizedOverlapStripsPreviousTail()
+testFinalizedOverlapStripsPreviousMiddle()
+testContainedFinalizedSegmentIsDropped()
 testInterSegmentDuplicateDrop()
 testRecentFinalizedDuplicateDrop()
 testPostFinalPartialEchoIsIgnored()
