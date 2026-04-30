@@ -13,8 +13,8 @@ public struct StabilizationConfig: Equatable, Sendable {
         finalizationHoldMs: Int = 300,
         restartGapFinalizeMs: Int = 900,
         minCharsForTranslation: Int = 3,
-        maxWordsPerSegment: Int = 14,
-        segmentTailWords: Int = 4,
+        maxWordsPerSegment: Int = 18,
+        segmentTailWords: Int = 3,
         duplicateSimilarityThreshold: Double = 0.92,
         duplicateTinyLengthDelta: Int = 6
     ) {

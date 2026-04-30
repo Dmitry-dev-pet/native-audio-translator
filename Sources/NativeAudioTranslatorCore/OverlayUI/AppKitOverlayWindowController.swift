@@ -93,7 +93,7 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
 
         let targetSize = hostingView.fittingSize
         let width = min(max((screenFrameWidth() ?? 860) * 0.72, 560), 920)
-        let height = min(max(targetSize.height, 84), 220)
+        let height = min(max(targetSize.height, 112), 240)
         let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         let origin: NSPoint
 
@@ -120,31 +120,22 @@ private struct OverlayContentView: View {
     var entries: [OverlayEntry]
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             if let entry = entries.last {
-                if let translation = entry.translation, translation.isEmpty == false {
-                    Text(translation)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .shadow(color: .black.opacity(0.9), radius: 2, x: 0, y: 1)
-                } else if entry.source.isEmpty == false {
-                    Text(entry.source)
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .shadow(color: .black.opacity(0.9), radius: 2, x: 0, y: 1)
-                }
-
-                if entry.source.isEmpty == false, entry.translation?.isEmpty == false {
+                if entry.source.isEmpty == false {
                     Text(entry.source)
                         .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(.white.opacity(0.58))
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
                 }
+
+                Text(displayTranslation(for: entry))
+                    .font(.system(size: 27, weight: .bold, design: .rounded))
+                    .foregroundStyle(translationColor(for: entry))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1)
             } else {
                 Text("Ожидаю речь")
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
@@ -161,5 +152,25 @@ private struct OverlayContentView: View {
                 .stroke(.white.opacity(0.08), lineWidth: 1)
         )
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func displayTranslation(for entry: OverlayEntry) -> String {
+        if let translation = entry.translation, translation.isEmpty == false {
+            return translation
+        }
+
+        if entry.displayState == .partial {
+            return "Слушаю..."
+        }
+
+        return "Перевожу..."
+    }
+
+    private func translationColor(for entry: OverlayEntry) -> Color {
+        if let translation = entry.translation, translation.isEmpty == false {
+            return .white
+        }
+
+        return .white.opacity(0.68)
     }
 }

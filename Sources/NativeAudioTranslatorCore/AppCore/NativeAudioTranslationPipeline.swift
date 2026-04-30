@@ -199,7 +199,7 @@ public actor NativeAudioTranslationPipeline {
         case let .segmentUpdated(segment):
             RuntimeLog.append("pipeline.segment.updated chars=\(segment.sourceText.count) status=\(segment.status)")
             let entries = runtime.overlayPresenter.accept(.transcriptUpdated(segment))
-            if lastLiveTranslationSegmentId == segment.id, lastLiveTranslationText.isEmpty == false {
+            if lastLiveTranslationText.isEmpty == false {
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: lastLiveTranslationText)
             } else {
                 LiveStatusLog.write(state: .partial, source: segment.sourceText)
@@ -224,6 +224,8 @@ public actor NativeAudioTranslationPipeline {
             ) {
                 RuntimeLog.append("pipeline.translation.cache.hit")
                 entries = runtime.overlayPresenter.accept(.translationCompleted(cached, source: segment))
+                lastLiveTranslationSegmentId = segment.id
+                lastLiveTranslationText = cached.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
                 await runtime.overlayWindowController.render(entries: entries)
                 await runtime.sessionStore.append(segment: segment, translation: cached)
@@ -239,6 +241,8 @@ public actor NativeAudioTranslationPipeline {
                 RuntimeLog.append("pipeline.translation.done chars=\(translation.translatedText.count)")
                 runtime.translationCache.insert(translation, sourceText: segment.sourceText)
                 entries = runtime.overlayPresenter.accept(.translationCompleted(translation, source: segment))
+                lastLiveTranslationSegmentId = segment.id
+                lastLiveTranslationText = translation.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
                 await runtime.overlayWindowController.render(entries: entries)
                 await runtime.sessionStore.append(segment: segment, translation: translation)

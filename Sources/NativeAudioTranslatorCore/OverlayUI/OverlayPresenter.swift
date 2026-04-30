@@ -4,13 +4,16 @@ public struct OverlayPresenter: OverlayPresenting {
     public var config: OverlayPresentationConfig
 
     private var entries: [OverlayEntry]
+    private var lastTranslation: String?
 
     public init(
         config: OverlayPresentationConfig = OverlayPresentationConfig(),
-        entries: [OverlayEntry] = []
+        entries: [OverlayEntry] = [],
+        lastTranslation: String? = nil
     ) {
         self.config = config
         self.entries = entries
+        self.lastTranslation = lastTranslation
     }
 
     public mutating func accept(_ event: OverlayInputEvent) -> [OverlayEntry] {
@@ -65,6 +68,7 @@ public struct OverlayPresenter: OverlayPresenting {
             entries.append(OverlayEntry(
                 id: segment.id,
                 source: segment.sourceText,
+                translation: state == .partial ? lastTranslation : nil,
                 displayState: state,
                 createdAt: segment.startedAt,
                 updatedAt: now,
@@ -97,6 +101,8 @@ public struct OverlayPresenter: OverlayPresenting {
                 expiresAt: baseExpiry
             ))
         }
+
+        lastTranslation = translation.translatedText
     }
 
     private mutating func appendWarning(_ message: String) {
