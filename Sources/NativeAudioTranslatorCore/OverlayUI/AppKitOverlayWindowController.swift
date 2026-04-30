@@ -120,39 +120,48 @@ private struct OverlayContentView: View {
     var entries: [OverlayEntry]
 
     var body: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 8) {
             let memoryEntries = Array(entries.dropLast().suffix(2))
             if memoryEntries.isEmpty == false {
-                VStack(spacing: 3) {
+                VStack(spacing: 2) {
                     ForEach(memoryEntries) { entry in
                         if let translation = entry.translation, translation.isEmpty == false {
                             Text(translation)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.38))
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.30))
                                 .multilineTextAlignment(.center)
                                 .lineLimit(1)
                         }
                     }
                 }
-                .padding(.bottom, 2)
+                .padding(.bottom, 1)
             }
 
             if let currentEntry = entries.last {
                 if currentEntry.source.isEmpty == false {
                     Text(currentEntry.source)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.58))
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.54))
                         .multilineTextAlignment(.center)
                         .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(.white.opacity(0.07), in: Capsule())
                 }
 
-                Text(displayTranslation(for: currentEntry))
-                    .font(.system(size: 25, weight: .bold, design: .rounded))
-                    .foregroundStyle(translationColor(for: currentEntry))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.82)
-                    .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1)
+                VStack(spacing: 0) {
+                    Text(displayTranslation(for: currentEntry))
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .foregroundStyle(translationColor(for: currentEntry))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.80)
+                        .shadow(color: .black.opacity(0.94), radius: 2, x: 0, y: 1)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             } else {
                 Text("Ожидаю речь")
                     .font(.system(size: 20, weight: .semibold, design: .rounded))
