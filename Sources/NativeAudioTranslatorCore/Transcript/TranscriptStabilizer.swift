@@ -55,6 +55,10 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return []
         }
 
+        if current == nil, let lastFinalizedSegment, duplicateFilter.isDuplicate(nextText, of: lastFinalizedSegment.sourceText) {
+            return []
+        }
+
         var segment = current ?? TranscriptSegment(
             sourceText: "",
             startedAt: chunk.timestamp,

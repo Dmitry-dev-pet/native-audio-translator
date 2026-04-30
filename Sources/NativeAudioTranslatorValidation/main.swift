@@ -90,6 +90,15 @@ func testInterSegmentDuplicateDrop() {
     expect(duplicate == [.segmentDropped(reason: .duplicate)], "duplicate finalized segment should be dropped")
 }
 
+func testPostFinalPartialEchoIsIgnored() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechPartial(chunk("hello world")))
+    _ = stabilizer.accept(.audioSilenceWindow(durationMs: 1_000, timestamp: Date(timeIntervalSince1970: 2)))
+
+    let echo = stabilizer.accept(.speechPartial(chunk("hello world", timestamp: Date(timeIntervalSince1970: 3))))
+    expect(echo.isEmpty, "post-final duplicate partial should not open a new segment")
+}
+
 func testSessionControllerPrepareAndStart() async {
     let settings = UserSettings(
         sourceLanguage: LanguageCode(rawValue: "en-US"),
@@ -529,6 +538,7 @@ testGrowingPartialHypothesisReplacesPreviousText()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testInterSegmentDuplicateDrop()
+testPostFinalPartialEchoIsIgnored()
 await testSessionControllerPrepareAndStart()
 testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()

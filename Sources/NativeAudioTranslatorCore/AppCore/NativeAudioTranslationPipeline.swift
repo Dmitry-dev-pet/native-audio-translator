@@ -5,6 +5,7 @@ public actor NativeAudioTranslationPipeline {
     private var settings: UserSettings?
     private var audioTask: Task<Void, Never>?
     private var speechTask: Task<Void, Never>?
+    private var silenceTask: Task<Void, Never>?
     private var audioFrameCount = 0
     private var speechChunkCount = 0
     private var speechRestartCount = 0
@@ -49,8 +50,10 @@ public actor NativeAudioTranslationPipeline {
     public func pause() async {
         audioTask?.cancel()
         speechTask?.cancel()
+        silenceTask?.cancel()
         audioTask = nil
         speechTask = nil
+        silenceTask = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.sessionController.pause()
@@ -59,8 +62,10 @@ public actor NativeAudioTranslationPipeline {
     public func stop() async {
         audioTask?.cancel()
         speechTask?.cancel()
+        silenceTask?.cancel()
         audioTask = nil
         speechTask = nil
+        silenceTask = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.overlayWindowController.hide()
@@ -140,6 +145,37 @@ public actor NativeAudioTranslationPipeline {
             : .speechPartial(chunk)
         let events = runtime.transcriptStabilizer.accept(inputEvent)
         RuntimeLog.append("pipeline.transcript.events count=\(events.count)")
+
+        for event in events {
+            await handleTranscriptEvent(event, settings: settings)
+        }
+
+        scheduleSilenceFinalization(settings: settings)
+    }
+
+    private func scheduleSilenceFinalization(settings: UserSettings) {
+        silenceTask?.cancel()
+
+        let holdMs = runtime.transcriptStabilizer.config.finalizationHoldMs
+        let durationMs = settings.pauseThresholdMs + holdMs
+        silenceTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: UInt64(durationMs) * 1_000_000)
+            } catch {
+                return
+            }
+
+            await self?.handleSpeechSilence(durationMs: durationMs, settings: settings)
+        }
+    }
+
+    private func handleSpeechSilence(durationMs: Int, settings: UserSettings) async {
+        guard audioTask != nil, speechTask != nil else {
+            return
+        }
+
+        RuntimeLog.append("pipeline.silence.window durationMs=\(durationMs)")
+        let events = runtime.transcriptStabilizer.accept(.audioSilenceWindow(durationMs: durationMs, timestamp: .now))
 
         for event in events {
             await handleTranscriptEvent(event, settings: settings)
