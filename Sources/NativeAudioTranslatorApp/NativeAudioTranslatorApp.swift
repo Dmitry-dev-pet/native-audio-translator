@@ -97,6 +97,7 @@ private final class MenuBarModel: ObservableObject {
             do {
                 let settings = try await runtime.settingsStore.load()
                 let report = await runtime.availabilityChecker.report(settings: settings)
+                Self.writeStatusLog(report)
                 status = Self.describe(report)
             } catch {
                 status = "Status error: \(error.localizedDescription)"
@@ -159,13 +160,30 @@ private final class MenuBarModel: ObservableObject {
 
     private static func describe(_ report: AvailabilityReport) -> String {
         if let firstBlocking = report.blockingIssues.first {
-            return "Блокер: \(firstBlocking.code.rawValue)"
+            return "Блокер: \(firstBlocking.code.rawValue). Нажми настройки ниже."
         }
 
-        if let firstWarning = report.warnings.first {
-            return "Warning: \(firstWarning.code.rawValue)"
+        if report.warnings.isEmpty == false {
+            return "Можно стартовать. Warning: \(report.warnings.map(\.code.rawValue).joined(separator: ", "))"
         }
 
         return "Готово: capture \(report.captureStatus), speech \(report.speechStatus)"
+    }
+
+    private static func writeStatusLog(_ report: AvailabilityReport) {
+        let lines = [
+            "captureStatus=\(report.captureStatus)",
+            "speechStatus=\(report.speechStatus)",
+            "translationStatus=\(report.translationStatus)",
+            "canStartSession=\(report.canStartSession)",
+            "blocking=\(report.blockingIssues.map(\.code.rawValue).joined(separator: ","))",
+            "warnings=\(report.warnings.map(\.code.rawValue).joined(separator: ","))"
+        ]
+        let text = lines.joined(separator: "\n") + "\n"
+        try? text.write(
+            to: URL(fileURLWithPath: "/tmp/native-audio-translator-app-status.log"),
+            atomically: true,
+            encoding: .utf8
+        )
     }
 }
