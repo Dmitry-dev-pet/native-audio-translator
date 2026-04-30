@@ -11,9 +11,23 @@ struct NativeAudioTranslatorApp: App {
                 Text(model.status)
                     .font(.headline)
 
+                Button("Проверить статус") {
+                    model.refreshStatus()
+                }
+
                 Button("Запросить разрешения") {
                     model.requestPermissions()
                 }
+
+                Button("Открыть Screen Recording") {
+                    model.openScreenRecordingSettings()
+                }
+
+                Button("Открыть Speech Recognition") {
+                    model.openSpeechRecognitionSettings()
+                }
+
+                Divider()
 
                 Button("Подготовить") {
                     model.prepare()
@@ -78,6 +92,26 @@ private final class MenuBarModel: ObservableObject {
         }
     }
 
+    func refreshStatus() {
+        Task {
+            do {
+                let settings = try await runtime.settingsStore.load()
+                let report = await runtime.availabilityChecker.report(settings: settings)
+                status = Self.describe(report)
+            } catch {
+                status = "Status error: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func openScreenRecordingSettings() {
+        openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+    }
+
+    func openSpeechRecognitionSettings() {
+        openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")
+    }
+
     func prepare() {
         Task {
             do {
@@ -113,5 +147,25 @@ private final class MenuBarModel: ObservableObject {
             isRunning = false
             status = "Остановлено"
         }
+    }
+
+    private func openSettings(_ rawURL: String) {
+        guard let url = URL(string: rawURL) else {
+            return
+        }
+
+        NSWorkspace.shared.open(url)
+    }
+
+    private static func describe(_ report: AvailabilityReport) -> String {
+        if let firstBlocking = report.blockingIssues.first {
+            return "Блокер: \(firstBlocking.code.rawValue)"
+        }
+
+        if let firstWarning = report.warnings.first {
+            return "Warning: \(firstWarning.code.rawValue)"
+        }
+
+        return "Готово: capture \(report.captureStatus), speech \(report.speechStatus)"
     }
 }
