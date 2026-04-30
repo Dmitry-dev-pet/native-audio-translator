@@ -10,6 +10,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
 
     private var activeSegment: TranscriptSegment?
     private var lastFinalizedSegment: TranscriptSegment?
+    private var recentFinalizedTexts: [String] = []
     private var lastPartialSnapshot: String?
     private var lastRestartAt: Date?
     private var lastWindowedAt: Date?
@@ -149,13 +150,32 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return [.segmentDropped(reason: dropReason)]
         }
 
+        let normalizedText = TextNormalization.normalized(segment.sourceText)
+        if recentFinalizedTexts.contains(normalizedText) {
+            activeSegment = nil
+            return [.segmentDropped(reason: .duplicate)]
+        }
+
         var finalized = segment
         finalized.status = .finalized
         finalized.finalizedAt = finalizedAt
         activeSegment = nil
         lastFinalizedSegment = finalized
+        rememberFinalizedText(normalizedText)
         lastPartialSnapshot = nil
         return [.segmentFinalized(finalized)]
+    }
+
+    private mutating func rememberFinalizedText(_ normalizedText: String) {
+        guard normalizedText.isEmpty == false else {
+            return
+        }
+
+        recentFinalizedTexts.append(normalizedText)
+
+        if recentFinalizedTexts.count > 12 {
+            recentFinalizedTexts.removeFirst(recentFinalizedTexts.count - 12)
+        }
     }
 
     private func shouldReplaceCurrentPartial(with incoming: String) -> Bool {

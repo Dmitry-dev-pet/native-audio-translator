@@ -175,6 +175,15 @@ func testInterSegmentDuplicateDrop() {
     expect(duplicate == [.segmentDropped(reason: .duplicate)], "duplicate finalized segment should be dropped")
 }
 
+func testRecentFinalizedDuplicateDrop() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechFinal(chunk("one two three", status: .final, timestamp: Date(timeIntervalSince1970: 1))))
+    _ = stabilizer.accept(.speechFinal(chunk("four five six", status: .final, timestamp: Date(timeIntervalSince1970: 2))))
+
+    let repeated = stabilizer.accept(.speechFinal(chunk("one two three", status: .final, timestamp: Date(timeIntervalSince1970: 3))))
+    expect(repeated == [.segmentDropped(reason: .duplicate)], "recent non-adjacent finalized duplicate should be dropped")
+}
+
 func testPostFinalPartialEchoIsIgnored() {
     var stabilizer = TranscriptStabilizer()
     _ = stabilizer.accept(.speechPartial(chunk("hello world")))
@@ -643,6 +652,7 @@ testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
 testActiveContinuationStripsLastFinalizedPrefix()
 testInterSegmentDuplicateDrop()
+testRecentFinalizedDuplicateDrop()
 testPostFinalPartialEchoIsIgnored()
 testPostFinalPartialContinuationUsesOnlyNewTail()
 await testSessionControllerPrepareAndStart()
