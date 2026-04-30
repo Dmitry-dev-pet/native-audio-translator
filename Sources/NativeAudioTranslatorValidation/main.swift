@@ -103,10 +103,113 @@ func testSessionControllerPrepareAndStart() async {
     expect(startedState == .recognizing, "start should move ready session to recognizing")
 }
 
+func segment(
+    id: UUID = UUID(),
+    text: String,
+    startedAt: Date = Date(timeIntervalSince1970: 10),
+    finalizedAt: Date? = nil,
+    status: TranscriptSegmentStatus,
+    language: LanguageCode = LanguageCode(rawValue: "en-US")
+) -> TranscriptSegment {
+    TranscriptSegment(
+        id: id,
+        sourceText: text,
+        startedAt: startedAt,
+        finalizedAt: finalizedAt,
+        language: language,
+        status: status
+    )
+}
+
+func testOverlayPresenterUpdatesPartialEntry() {
+    var presenter = OverlayPresenter()
+    let id = UUID()
+    let first = segment(id: id, text: "hello", status: .partial)
+    let second = segment(id: id, text: "hello world", status: .partial)
+
+    _ = presenter.accept(.transcriptUpdated(first))
+    let entries = presenter.accept(.transcriptUpdated(second))
+
+    expect(entries.count == 1, "same transcript segment should update one overlay entry")
+    expect(entries.first?.source == "hello world", "overlay entry should contain latest partial text")
+    expect(entries.first?.displayState == .partial, "partial segment should render as partial")
+}
+
+func testOverlayPresenterFinalizedExpiryAndTranslationGrace() {
+    var presenter = OverlayPresenter(config: OverlayPresentationConfig(
+        maxVisibleEntries: 3,
+        subtitleExpiryMs: 1_000,
+        translationGraceMs: 500
+    ))
+    let id = UUID()
+    let finalizedAt = Date(timeIntervalSince1970: 20)
+    let finalized = segment(
+        id: id,
+        text: "hello world",
+        startedAt: Date(timeIntervalSince1970: 19),
+        finalizedAt: finalizedAt,
+        status: .finalized
+    )
+
+    var entries = presenter.accept(.transcriptFinalized(finalized))
+    expect(entries.first?.displayState == .finalized, "finalized transcript should render as finalized")
+    expect(entries.first?.expiresAt == finalizedAt.addingTimeInterval(1), "finalized entry should get subtitle expiry")
+
+    let translation = TranslationSegment(
+        sourceSegmentId: id,
+        translatedText: "привет, мир",
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        createdAt: Date(timeIntervalSince1970: 21)
+    )
+    entries = presenter.accept(.translationCompleted(translation, source: finalized))
+
+    expect(entries.first?.translation == "привет, мир", "translation should update matching overlay entry")
+    expect(entries.first?.displayState == .translated, "translated entry should render as translated")
+    expect(entries.first?.expiresAt == finalizedAt.addingTimeInterval(1.5), "translation should extend expiry by grace")
+}
+
+func testOverlayPresenterExpiryAndMaxEntries() {
+    var presenter = OverlayPresenter(config: OverlayPresentationConfig(
+        maxVisibleEntries: 2,
+        subtitleExpiryMs: 1_000,
+        translationGraceMs: 0
+    ))
+
+    let first = segment(
+        text: "one",
+        startedAt: Date(timeIntervalSince1970: 1),
+        finalizedAt: Date(timeIntervalSince1970: 1),
+        status: .finalized
+    )
+    let second = segment(
+        text: "two",
+        startedAt: Date(timeIntervalSince1970: 2),
+        finalizedAt: Date(timeIntervalSince1970: 2),
+        status: .finalized
+    )
+    let third = segment(
+        text: "three",
+        startedAt: Date(timeIntervalSince1970: 3),
+        finalizedAt: Date(timeIntervalSince1970: 3),
+        status: .finalized
+    )
+
+    _ = presenter.accept(.transcriptFinalized(first))
+    _ = presenter.accept(.transcriptFinalized(second))
+    let trimmed = presenter.accept(.transcriptFinalized(third))
+    expect(trimmed.map(\.source) == ["two", "three"], "overlay should keep only latest visible entries")
+
+    let visible = presenter.expire(now: Date(timeIntervalSince1970: 3.5))
+    expect(visible.map(\.source) == ["three"], "overlay expiry should remove expired entries")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testInterSegmentDuplicateDrop()
 await testSessionControllerPrepareAndStart()
+testOverlayPresenterUpdatesPartialEntry()
+testOverlayPresenterFinalizedExpiryAndTranslationGrace()
+testOverlayPresenterExpiryAndMaxEntries()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, and session checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, and overlay checks passed")
