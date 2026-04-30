@@ -340,6 +340,26 @@ func testSystemAudioCaptureStubContract() async throws {
     }
 }
 
+func testAppleSpeechEngineStubContract() async throws {
+    let engine = AppleSpeechEngine()
+
+    do {
+        try await engine.start(language: LanguageCode(rawValue: "en-US"), mode: .preferOnDevice)
+        fatalError("Validation failed: AppleSpeechEngine stub should not start without backend")
+    } catch let error as SpeechRecognitionError {
+        if case .backendUnavailable = error {
+            var iterator = engine.events().makeAsyncIterator()
+            let firstEvent = await iterator.next()
+            expect(firstEvent == nil, "AppleSpeechEngine stub should expose an empty finished event stream")
+            return
+        }
+
+        fatalError("Validation failed: AppleSpeechEngine stub should report backendUnavailable")
+    } catch {
+        fatalError("Validation failed: AppleSpeechEngine stub should throw SpeechRecognitionError")
+    }
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -354,5 +374,6 @@ testTranslationCacheTTLAndLimit()
 try testAudioFrameConverterAcceptsSpeechFormat()
 testAudioFrameConverterRejectsUnsupportedFormat()
 try await testSystemAudioCaptureStubContract()
+try await testAppleSpeechEngineStubContract()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, and audio checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, and speech checks passed")
