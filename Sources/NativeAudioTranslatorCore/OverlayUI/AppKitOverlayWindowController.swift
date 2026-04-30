@@ -93,7 +93,7 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
 
         let targetSize = hostingView.fittingSize
         let width = min(max((screenFrameWidth() ?? 860) * 0.82, 640), 1_080)
-        let height = min(max(targetSize.height, 176), 520)
+        let height = min(max(targetSize.height, 176), 620)
         let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         let origin: NSPoint
 
@@ -120,24 +120,25 @@ private struct OverlayContentView: View {
     var entries: [OverlayEntry]
 
     var body: some View {
-        VStack(spacing: 8) {
-            let memoryEntries = Array(entries.dropLast().suffix(2))
-            if memoryEntries.isEmpty == false {
-                VStack(spacing: 2) {
-                    ForEach(memoryEntries) { entry in
+        let visibleEntries = Array(entries.suffix(5))
+        let historyEntries = Array(visibleEntries.dropLast())
+
+        VStack(spacing: 7) {
+            if historyEntries.isEmpty == false {
+                VStack(spacing: 4) {
+                    ForEach(Array(historyEntries.enumerated()), id: \.element.id) { index, entry in
                         if let translation = entry.translation, translation.isEmpty == false {
-                            Text(translation)
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.30))
-                                .multilineTextAlignment(.center)
-                                .lineLimit(1)
+                            historyTranslationRow(
+                                translation,
+                                opacity: historyOpacity(index: index, count: historyEntries.count)
+                            )
                         }
                     }
                 }
-                .padding(.bottom, 1)
+                .padding(.bottom, 2)
             }
 
-            if let currentEntry = entries.last {
+            if let currentEntry = visibleEntries.last {
                 if currentEntry.source.isEmpty == false {
                     Text(currentEntry.source)
                         .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -178,6 +179,28 @@ private struct OverlayContentView: View {
                 .stroke(.white.opacity(0.08), lineWidth: 1)
         )
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func historyTranslationRow(_ translation: String, opacity: Double) -> some View {
+        Text(translation)
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white.opacity(opacity))
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.86)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity)
+            .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func historyOpacity(index: Int, count: Int) -> Double {
+        guard count > 1 else {
+            return 0.58
+        }
+
+        let progress = Double(index) / Double(count - 1)
+        return 0.34 + progress * 0.26
     }
 
     private func displayTranslation(for entry: OverlayEntry) -> String {
