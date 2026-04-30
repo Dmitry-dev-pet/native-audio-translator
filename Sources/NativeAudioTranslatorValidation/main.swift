@@ -147,6 +147,38 @@ func testTimeWindowFinalizesStableAudioBucket() {
     expect(updatedSegment(from: continuation)?.timeBucket == 1, "continuation should move into the next time bucket")
 }
 
+func testTimeWindowStripsAccumulatedSpeechSnapshot() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 5_000,
+        maxWordsPerSegment: 0
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "alpha beta gamma",
+        timestamp: Date(timeIntervalSince1970: 10)
+    )))
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "alpha beta gamma delta epsilon",
+        timestamp: Date(timeIntervalSince1970: 15.1)
+    )))
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "alpha beta gamma delta epsilon zeta eta theta",
+        timestamp: Date(timeIntervalSince1970: 16)
+    )))
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+        timestamp: Date(timeIntervalSince1970: 21.2)
+    )))
+
+    let continuation = stabilizer.accept(.speechPartial(chunk(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu",
+        timestamp: Date(timeIntervalSince1970: 22)
+    )))
+
+    expect(updatedSegment(from: continuation)?.sourceText == "lambda mu", "new time bucket should strip Apple Speech's accumulated raw snapshot")
+    expect(updatedSegment(from: continuation)?.timeBucket == 2, "stripped continuation should keep moving by audio time bucket")
+}
+
 func testLongSpeechWindowsIntoSubtitleSegments() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
         timeWindowMs: 0,
@@ -839,6 +871,7 @@ testLongRunningPartialDoesNotAccumulateSnapshots()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testTimeWindowFinalizesStableAudioBucket()
+testTimeWindowStripsAccumulatedSpeechSnapshot()
 testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
 testDuplicateWindowKeepsActiveOriginalEntry()

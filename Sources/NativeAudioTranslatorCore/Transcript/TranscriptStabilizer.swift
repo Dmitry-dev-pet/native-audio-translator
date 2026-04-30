@@ -12,6 +12,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
     private var lastFinalizedSegment: TranscriptSegment?
     private var recentFinalizedTexts: [String] = []
     private var lastPartialSnapshot: String?
+    private var lastFinalizedSpeechSnapshot: String?
     private var lastRestartAt: Date?
     private var lastWindowedAt: Date?
     private var sessionStartedAt: Date?
@@ -48,14 +49,17 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return []
         }
 
-        return finalize(activeSegment, finalizedAt: Date())
+        return finalize(activeSegment, finalizedAt: Date(), rawSpeechSnapshot: lastPartialSnapshot)
     }
 
     private mutating func acceptPartial(_ chunk: SpeechChunk) -> [TranscriptOutputEvent] {
         let current = activeSegment
         let overlappedText: String
 
-        if let lastFinalizedSegment,
+        if current == nil,
+           let continuation = continuationAfterLastFinalizedSpeechSnapshot(from: chunk.text) {
+            overlappedText = continuation
+        } else if let lastFinalizedSegment,
            let continuation = continuationAfterLastFinalized(from: chunk.text, lastFinalizedSegment: lastFinalizedSegment) {
             overlappedText = continuation
         } else if current == nil, let lastFinalizedSegment {
@@ -118,7 +122,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
 
         segment.sourceText = reconciled
         lastPartialSnapshot = nil
-        return finalize(segment, finalizedAt: chunk.timestamp)
+        return finalize(segment, finalizedAt: chunk.timestamp, rawSpeechSnapshot: chunk.text)
     }
 
     private mutating func acceptRestart(timestamp: Date) -> [TranscriptOutputEvent] {
@@ -135,7 +139,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         case .ignore:
             return []
         case .finalize:
-            return finalize(segment, finalizedAt: timestamp)
+            return finalize(segment, finalizedAt: timestamp, rawSpeechSnapshot: lastPartialSnapshot)
         case .stabilize:
             segment.status = .stabilizing
             activeSegment = segment
@@ -143,11 +147,16 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         }
     }
 
-    private mutating func finalize(_ segment: TranscriptSegment, finalizedAt: Date) -> [TranscriptOutputEvent] {
+    private mutating func finalize(
+        _ segment: TranscriptSegment,
+        finalizedAt: Date,
+        rawSpeechSnapshot: String? = nil
+    ) -> [TranscriptOutputEvent] {
         var candidate = segment
         if let lastFinalizedSegment {
             if isContainedDuplicate(candidate.sourceText, in: lastFinalizedSegment.sourceText) {
                 activeSegment = nil
+                rememberFinalizedSpeechSnapshot(rawSpeechSnapshot)
                 return [.segmentDropped(reason: .duplicate)]
             }
 
@@ -163,18 +172,21 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             duplicateFilter: duplicateFilter
         ) {
             activeSegment = nil
+            rememberFinalizedSpeechSnapshot(rawSpeechSnapshot)
             return [.segmentDropped(reason: dropReason)]
         }
 
         let normalizedText = TextNormalization.normalized(candidate.sourceText)
         if recentFinalizedTexts.contains(normalizedText) {
             activeSegment = nil
+            rememberFinalizedSpeechSnapshot(rawSpeechSnapshot)
             return [.segmentDropped(reason: .duplicate)]
         }
 
         if let lastFinalizedSegment,
            isContainedDuplicate(candidate.sourceText, in: lastFinalizedSegment.sourceText) {
             activeSegment = nil
+            rememberFinalizedSpeechSnapshot(rawSpeechSnapshot)
             return [.segmentDropped(reason: .duplicate)]
         }
 
@@ -184,6 +196,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         activeSegment = nil
         lastFinalizedSegment = finalized
         rememberFinalizedText(normalizedText)
+        rememberFinalizedSpeechSnapshot(rawSpeechSnapshot)
         lastPartialSnapshot = nil
         return [.segmentFinalized(finalized)]
     }
@@ -233,6 +246,16 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         if recentFinalizedTexts.count > 12 {
             recentFinalizedTexts.removeFirst(recentFinalizedTexts.count - 12)
         }
+    }
+
+    private mutating func rememberFinalizedSpeechSnapshot(_ snapshot: String?) {
+        guard let snapshot,
+              TextNormalization.normalized(snapshot).isEmpty == false
+        else {
+            return
+        }
+
+        lastFinalizedSpeechSnapshot = snapshot
     }
 
     private func shouldReplaceCurrentPartial(with incoming: String) -> Bool {
@@ -285,6 +308,27 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         return continuation
     }
 
+    private func continuationAfterLastFinalizedSpeechSnapshot(from incoming: String) -> String? {
+        guard let lastFinalizedSpeechSnapshot else {
+            return nil
+        }
+
+        let continuation = overlapStripper.prepareContinuationText(
+            previous: lastFinalizedSpeechSnapshot,
+            incoming: incoming
+        )
+        let continuationNormalized = TextNormalization.normalized(continuation)
+        let incomingNormalized = TextNormalization.normalized(incoming)
+
+        guard continuationNormalized.isEmpty == false,
+              continuationNormalized != incomingNormalized
+        else {
+            return nil
+        }
+
+        return continuation
+    }
+
     private mutating func timeWindowIfNeeded(
         _ segment: TranscriptSegment,
         chunk: SpeechChunk
@@ -300,7 +344,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
 
         lastWindowedAt = chunk.timestamp
         wordsSinceLastWindow = 0
-        return finalize(segment, finalizedAt: chunk.timestamp)
+        return finalize(segment, finalizedAt: chunk.timestamp, rawSpeechSnapshot: chunk.text)
     }
 
     private mutating func wordWindowIfNeeded(
@@ -337,7 +381,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return [.segmentUpdated(segment)]
         }
 
-        let finalized = finalize(window, finalizedAt: chunk.timestamp)
+        let finalized = finalize(window, finalizedAt: chunk.timestamp, rawSpeechSnapshot: chunk.text)
         lastWindowedAt = chunk.timestamp
         wordsSinceLastWindow = 0
 
