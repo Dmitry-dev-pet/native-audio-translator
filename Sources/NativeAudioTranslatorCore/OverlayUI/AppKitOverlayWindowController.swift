@@ -92,8 +92,8 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
         }
 
         let targetSize = hostingView.fittingSize
-        let width = min(max((screenFrameWidth() ?? 860) * 0.72, 560), 920)
-        let height = min(max(targetSize.height, 148), 320)
+        let width = min(max((screenFrameWidth() ?? 860) * 0.82, 640), 1_080)
+        let height = min(max(targetSize.height, 176), 420)
         let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         let origin: NSPoint
 
@@ -123,12 +123,12 @@ private struct OverlayContentView: View {
         VStack(spacing: 9) {
             let memoryEntries = Array(entries.dropLast().suffix(2))
             if memoryEntries.isEmpty == false {
-                VStack(spacing: 4) {
+                VStack(spacing: 3) {
                     ForEach(memoryEntries) { entry in
                         if let translation = entry.translation, translation.isEmpty == false {
                             Text(translation)
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.46))
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.38))
                                 .multilineTextAlignment(.center)
                                 .lineLimit(1)
                         }
@@ -147,10 +147,11 @@ private struct OverlayContentView: View {
                 }
 
                 Text(displayTranslation(for: currentEntry))
-                    .font(.system(size: 27, weight: .bold, design: .rounded))
+                    .font(.system(size: 25, weight: .bold, design: .rounded))
                     .foregroundStyle(translationColor(for: currentEntry))
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.82)
                     .shadow(color: .black.opacity(0.92), radius: 2, x: 0, y: 1)
             } else {
                 Text("Ожидаю речь")
@@ -159,9 +160,9 @@ private struct OverlayContentView: View {
                     .multilineTextAlignment(.center)
             }
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 16)
-        .frame(maxWidth: 920, alignment: .center)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 18)
+        .frame(maxWidth: 1_080, alignment: .center)
         .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
