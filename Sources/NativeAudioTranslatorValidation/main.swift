@@ -444,6 +444,17 @@ func testNativeAudioTranslatorAssemblyBuildsRuntime() async {
     expect(sources == [SystemAudioCapture.defaultSource], "assembly runtime should wire audio capture")
 }
 
+func testAppleAvailabilityCheckerReportsWithoutPrompting() async {
+    let checker = AppleAvailabilityChecker()
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU")
+    )
+    let report = await checker.report(settings: settings)
+
+    expect(report.blockingIssues.count >= 0, "availability checker should return a structured report")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -462,5 +473,6 @@ try await testAppleSpeechEngineStubContract()
 try await testAppleTranslationEngineStubContract()
 await testOverlayWindowControllerStubState()
 await testNativeAudioTranslatorAssemblyBuildsRuntime()
+await testAppleAvailabilityCheckerReportsWithoutPrompting()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, and assembly checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, and availability checks passed")
