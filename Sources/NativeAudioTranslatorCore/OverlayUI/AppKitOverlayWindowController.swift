@@ -105,9 +105,22 @@ private struct OverlayContentView: View {
     var entries: [OverlayEntry]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(entries) { entry in
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(color(for: entry.displayState))
+                            .frame(width: 7, height: 7)
+
+                        Text(label(for: entry.displayState))
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .textCase(.uppercase)
+                            .foregroundStyle(.white.opacity(0.72))
+
+                        Spacer(minLength: 0)
+                    }
+
                     if entry.source.isEmpty == false {
                         Text(entry.source)
                             .font(.system(size: 13, weight: .medium, design: .rounded))
@@ -126,9 +139,15 @@ private struct OverlayContentView: View {
             }
 
             if entries.isEmpty {
-                Text("...")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Ожидаю речь")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.7))
+
+                    Text("Перевод появится здесь")
+                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.86))
+                }
             }
         }
         .padding(.horizontal, 18)
@@ -140,5 +159,39 @@ private struct OverlayContentView: View {
                 .stroke(.white.opacity(0.12), lineWidth: 1)
         )
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func label(for state: OverlayDisplayState) -> String {
+        switch state {
+        case .partial:
+            return "слушаю"
+        case .stabilizing:
+            return "стабилизирую"
+        case .finalized:
+            return "перевожу"
+        case .translated:
+            return "переведено"
+        case .warning:
+            return "внимание"
+        case .expired:
+            return "истекло"
+        }
+    }
+
+    private func color(for state: OverlayDisplayState) -> Color {
+        switch state {
+        case .partial:
+            return .cyan
+        case .stabilizing:
+            return .yellow
+        case .finalized:
+            return .orange
+        case .translated:
+            return .green
+        case .warning:
+            return .red
+        case .expired:
+            return .gray
+        }
     }
 }

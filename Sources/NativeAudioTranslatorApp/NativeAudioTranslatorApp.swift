@@ -11,6 +11,29 @@ struct NativeAudioTranslatorApp: App {
                 Text(model.status)
                     .font(.headline)
 
+                if model.liveSource.isEmpty == false || model.liveTranslation.isEmpty == false {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(model.liveState)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if model.liveSource.isEmpty == false {
+                            Text(model.liveSource)
+                                .font(.caption)
+                                .lineLimit(3)
+                        }
+
+                        if model.liveTranslation.isEmpty == false {
+                            Text(model.liveTranslation)
+                                .font(.body.weight(.semibold))
+                                .lineLimit(4)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 Button("Проверить статус") {
                     model.refreshStatus()
                 }
@@ -59,6 +82,9 @@ struct NativeAudioTranslatorApp: App {
 private final class MenuBarModel: ObservableObject {
     @Published var status = "Готово к настройке"
     @Published var isRunning = false
+    @Published var liveState = ""
+    @Published var liveSource = ""
+    @Published var liveTranslation = ""
 
     private let runtime: NativeAudioTranslatorRuntime
     private let pipeline: NativeAudioTranslationPipeline
@@ -173,6 +199,7 @@ private final class MenuBarModel: ObservableObject {
         commandTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.pollCommandFile()
+                self?.pollLiveStatus()
             }
         }
     }
@@ -204,6 +231,34 @@ private final class MenuBarModel: ObservableObject {
         }
     }
 
+    private func pollLiveStatus() {
+        let url = URL(fileURLWithPath: LiveStatusLog.path)
+        guard let text = try? String(contentsOf: url, encoding: .utf8),
+              text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        else {
+            liveState = ""
+            liveSource = ""
+            liveTranslation = ""
+            return
+        }
+
+        let values = Dictionary(uniqueKeysWithValues: text
+            .split(separator: "\n")
+            .compactMap { line -> (String, String)? in
+                guard let separator = line.firstIndex(of: "=") else {
+                    return nil
+                }
+
+                let key = String(line[..<separator])
+                let value = String(line[line.index(after: separator)...])
+                return (key, Self.unescape(value))
+            })
+
+        liveState = Self.describeLiveState(values["state"] ?? "")
+        liveSource = values["source"] ?? ""
+        liveTranslation = values["translation"] ?? ""
+    }
+
     private func openSettings(_ rawURL: String) {
         guard let url = URL(string: rawURL) else {
             return
@@ -222,6 +277,29 @@ private final class MenuBarModel: ObservableObject {
         }
 
         return "Готово: capture \(report.captureStatus), speech \(report.speechStatus)"
+    }
+
+    private static func describeLiveState(_ state: String) -> String {
+        switch state {
+        case "partial":
+            return "Слушаю"
+        case "stabilizing":
+            return "Стабилизирую текст"
+        case "finalized":
+            return "Перевожу"
+        case "translated":
+            return "Переведено"
+        case "warning":
+            return "Нужно внимание"
+        default:
+            return state
+        }
+    }
+
+    private static func unescape(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\n", with: "\n")
+            .replacingOccurrences(of: "\\\\", with: "\\")
     }
 
     private static func writeStatusLog(_ report: AvailabilityReport) {

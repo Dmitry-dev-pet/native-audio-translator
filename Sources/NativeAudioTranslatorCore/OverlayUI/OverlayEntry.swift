@@ -28,7 +28,7 @@ public struct OverlayEntry: Equatable, Identifiable, Sendable {
     }
 }
 
-public enum OverlayDisplayState: Equatable, Sendable {
+public enum OverlayDisplayState: String, Equatable, Sendable {
     case partial
     case stabilizing
     case finalized

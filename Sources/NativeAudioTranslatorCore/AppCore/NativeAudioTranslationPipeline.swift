@@ -70,6 +70,7 @@ public actor NativeAudioTranslationPipeline {
         await runtime.speechEngine.stop()
         await runtime.overlayWindowController.hide()
         await runtime.sessionController.stop()
+        LiveStatusLog.clear()
         RuntimeLog.append("pipeline.stop.done")
     }
 
@@ -187,6 +188,7 @@ public actor NativeAudioTranslationPipeline {
         case let .segmentUpdated(segment):
             RuntimeLog.append("pipeline.segment.updated chars=\(segment.sourceText.count) status=\(segment.status)")
             let entries = runtime.overlayPresenter.accept(.transcriptUpdated(segment))
+            LiveStatusLog.write(state: .partial, source: segment.sourceText)
             await runtime.overlayWindowController.render(entries: entries)
             await runtime.overlayWindowController.show()
             RuntimeLog.append("pipeline.overlay.render entries=\(entries.count)")
@@ -194,6 +196,7 @@ public actor NativeAudioTranslationPipeline {
         case let .segmentFinalized(segment):
             RuntimeLog.append("pipeline.segment.finalized chars=\(segment.sourceText.count)")
             var entries = runtime.overlayPresenter.accept(.transcriptFinalized(segment))
+            LiveStatusLog.write(state: .finalized, source: segment.sourceText)
             await runtime.overlayWindowController.render(entries: entries)
             await runtime.overlayWindowController.show()
             await runtime.sessionStore.append(segment: segment, translation: nil)
@@ -204,6 +207,7 @@ public actor NativeAudioTranslationPipeline {
             ) {
                 RuntimeLog.append("pipeline.translation.cache.hit")
                 entries = runtime.overlayPresenter.accept(.translationCompleted(cached, source: segment))
+                LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
                 await runtime.overlayWindowController.render(entries: entries)
                 await runtime.sessionStore.append(segment: segment, translation: cached)
                 return
@@ -218,10 +222,12 @@ public actor NativeAudioTranslationPipeline {
                 RuntimeLog.append("pipeline.translation.done chars=\(translation.translatedText.count)")
                 runtime.translationCache.insert(translation, sourceText: segment.sourceText)
                 entries = runtime.overlayPresenter.accept(.translationCompleted(translation, source: segment))
+                LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
                 await runtime.overlayWindowController.render(entries: entries)
                 await runtime.sessionStore.append(segment: segment, translation: translation)
             } catch {
                 RuntimeLog.append("pipeline.translation.error \(error)")
+                LiveStatusLog.write(state: .warning, source: "Translation failed: \(error.localizedDescription)")
                 await runtime.sessionStore.append(SessionEvent(
                     timestamp: .now,
                     kind: .engineError,
