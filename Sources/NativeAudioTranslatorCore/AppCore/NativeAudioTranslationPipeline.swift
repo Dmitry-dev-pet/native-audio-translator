@@ -5,6 +5,8 @@ public actor NativeAudioTranslationPipeline {
     private var settings: UserSettings?
     private var audioTask: Task<Void, Never>?
     private var speechTask: Task<Void, Never>?
+    private var audioFrameCount = 0
+    private var speechChunkCount = 0
 
     public init(runtime: NativeAudioTranslatorRuntime) {
         self.runtime = runtime
@@ -18,16 +20,20 @@ public actor NativeAudioTranslationPipeline {
     public func start(source: AudioSourceDescriptor) async throws {
         let settings = try await runtime.settingsStore.load()
         self.settings = settings
+        RuntimeLog.append("pipeline.start.begin source=\(source.id)")
 
         try await runtime.speechEngine.start(
             language: settings.sourceLanguage,
             mode: settings.processingMode
         )
+        RuntimeLog.append("pipeline.speech.start.done language=\(settings.sourceLanguage.rawValue)")
         let frames = try await runtime.audioCapture.start(source: source)
+        RuntimeLog.append("pipeline.audio.start.done source=\(source.id)")
 
         await runtime.sessionController.start()
         startAudioPump(frames: frames)
         startSpeechPump(settings: settings)
+        RuntimeLog.append("pipeline.start.done")
     }
 
     public func pause() async {
@@ -49,15 +55,19 @@ public actor NativeAudioTranslationPipeline {
         await runtime.speechEngine.stop()
         await runtime.overlayWindowController.hide()
         await runtime.sessionController.stop()
+        RuntimeLog.append("pipeline.stop.done")
     }
 
     private func startAudioPump(frames: AsyncStream<AudioFrame>) {
-        audioTask = Task { [runtime] in
+        audioTask = Task { [weak self, runtime] in
+            RuntimeLog.append("pipeline.audioPump.started")
             for await frame in frames {
+                await self?.recordAudioFrame(frame)
                 do {
                     let converted = try runtime.audioFrameConverter.convert(frame, to: .speechMono16k)
                     await runtime.speechEngine.accept(converted)
                 } catch {
+                    RuntimeLog.append("pipeline.audioFrame.convert.error \(error)")
                     await runtime.sessionStore.append(SessionEvent(
                         timestamp: .now,
                         kind: .engineError,
@@ -65,22 +75,28 @@ public actor NativeAudioTranslationPipeline {
                     ))
                 }
             }
+            RuntimeLog.append("pipeline.audioPump.finished")
         }
     }
 
     private func startSpeechPump(settings: UserSettings) {
         speechTask = Task { [weak self, runtime] in
+            RuntimeLog.append("pipeline.speechPump.started")
             for await chunk in runtime.speechEngine.events() {
                 await self?.handleSpeechChunk(chunk, settings: settings)
             }
+            RuntimeLog.append("pipeline.speechPump.finished")
         }
     }
 
     private func handleSpeechChunk(_ chunk: SpeechChunk, settings: UserSettings) async {
+        speechChunkCount += 1
+        RuntimeLog.append("pipeline.speechChunk count=\(speechChunkCount) status=\(chunk.status) textChars=\(chunk.text.count)")
         let inputEvent: TranscriptInputEvent = chunk.status == .final
             ? .speechFinal(chunk)
             : .speechPartial(chunk)
         let events = runtime.transcriptStabilizer.accept(inputEvent)
+        RuntimeLog.append("pipeline.transcript.events count=\(events.count)")
 
         for event in events {
             await handleTranscriptEvent(event, settings: settings)
@@ -90,11 +106,14 @@ public actor NativeAudioTranslationPipeline {
     private func handleTranscriptEvent(_ event: TranscriptOutputEvent, settings: UserSettings) async {
         switch event {
         case let .segmentUpdated(segment):
+            RuntimeLog.append("pipeline.segment.updated chars=\(segment.sourceText.count) status=\(segment.status)")
             let entries = runtime.overlayPresenter.accept(.transcriptUpdated(segment))
             await runtime.overlayWindowController.render(entries: entries)
             await runtime.overlayWindowController.show()
+            RuntimeLog.append("pipeline.overlay.render entries=\(entries.count)")
 
         case let .segmentFinalized(segment):
+            RuntimeLog.append("pipeline.segment.finalized chars=\(segment.sourceText.count)")
             var entries = runtime.overlayPresenter.accept(.transcriptFinalized(segment))
             await runtime.overlayWindowController.render(entries: entries)
             await runtime.overlayWindowController.show()
@@ -104,6 +123,7 @@ public actor NativeAudioTranslationPipeline {
                 sourceText: segment.sourceText,
                 targetLanguage: settings.targetLanguage
             ) {
+                RuntimeLog.append("pipeline.translation.cache.hit")
                 entries = runtime.overlayPresenter.accept(.translationCompleted(cached, source: segment))
                 await runtime.overlayWindowController.render(entries: entries)
                 await runtime.sessionStore.append(segment: segment, translation: cached)
@@ -111,15 +131,18 @@ public actor NativeAudioTranslationPipeline {
             }
 
             do {
+                RuntimeLog.append("pipeline.translation.begin")
                 let translation = try await runtime.translationEngine.translate(
                     segment,
                     target: settings.targetLanguage
                 )
+                RuntimeLog.append("pipeline.translation.done chars=\(translation.translatedText.count)")
                 runtime.translationCache.insert(translation, sourceText: segment.sourceText)
                 entries = runtime.overlayPresenter.accept(.translationCompleted(translation, source: segment))
                 await runtime.overlayWindowController.render(entries: entries)
                 await runtime.sessionStore.append(segment: segment, translation: translation)
             } catch {
+                RuntimeLog.append("pipeline.translation.error \(error)")
                 await runtime.sessionStore.append(SessionEvent(
                     timestamp: .now,
                     kind: .engineError,
@@ -128,11 +151,22 @@ public actor NativeAudioTranslationPipeline {
             }
 
         case let .segmentDropped(reason):
+            RuntimeLog.append("pipeline.segment.dropped reason=\(reason)")
             await runtime.sessionStore.append(SessionEvent(
                 timestamp: .now,
                 kind: .engineError,
                 message: "Transcript segment dropped: \(reason)"
             ))
+        }
+    }
+
+    private func recordAudioFrame(_ frame: AudioFrame) {
+        audioFrameCount += 1
+
+        if audioFrameCount <= 5 || audioFrameCount % 50 == 0 {
+            RuntimeLog.append(
+                "pipeline.audioFrame count=\(audioFrameCount) samples=\(frame.samples.count) sampleRate=\(frame.sampleRate) channels=\(frame.channelCount)"
+            )
         }
     }
 }
