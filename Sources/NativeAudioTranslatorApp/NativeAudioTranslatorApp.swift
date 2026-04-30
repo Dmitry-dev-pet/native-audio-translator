@@ -88,9 +88,11 @@ private final class MenuBarModel: ObservableObject {
 
     func requestPermissions() {
         Task {
+            Self.appendRuntimeLog("requestPermissions.begin")
             let screen = await runtime.permissionManager.requestScreenCaptureAccess()
             let speech = await runtime.permissionManager.requestSpeechRecognitionAccess()
             status = "Screen: \(screen ? "ok" : "нет"), Speech: \(speech)"
+            Self.appendRuntimeLog("requestPermissions.done screen=\(screen) speech=\(speech)")
         }
     }
 
@@ -119,10 +121,13 @@ private final class MenuBarModel: ObservableObject {
     func prepare() {
         Task {
             do {
+                Self.appendRuntimeLog("prepare.begin")
                 try await pipeline.prepare()
                 status = "Сессия готова"
+                Self.appendRuntimeLog("prepare.done")
             } catch {
                 status = "Prepare error: \(error.localizedDescription)"
+                Self.appendRuntimeLog("prepare.error \(error)")
             }
         }
     }
@@ -130,26 +135,34 @@ private final class MenuBarModel: ObservableObject {
     func start() {
         Task {
             do {
+                Self.appendRuntimeLog("start.begin")
                 let sources = try await runtime.audioCapture.availableSources()
+                Self.appendRuntimeLog("start.sources count=\(sources.count) ids=\(sources.map(\.id).joined(separator: ","))")
                 guard let source = sources.first else {
                     status = "Нет доступных audio sources"
+                    Self.appendRuntimeLog("start.noSources")
                     return
                 }
 
+                Self.appendRuntimeLog("start.selectedSource id=\(source.id) name=\(source.displayName)")
                 try await pipeline.start(source: source)
                 isRunning = true
                 status = "Слушаем: \(source.displayName)"
+                Self.appendRuntimeLog("start.done source=\(source.id)")
             } catch {
                 status = "Start error: \(error.localizedDescription)"
+                Self.appendRuntimeLog("start.error \(error)")
             }
         }
     }
 
     func stop() {
         Task {
+            Self.appendRuntimeLog("stop.begin")
             await pipeline.stop()
             isRunning = false
             status = "Остановлено"
+            Self.appendRuntimeLog("stop.done")
         }
     }
 
@@ -197,5 +210,21 @@ private final class MenuBarModel: ObservableObject {
             atomically: true,
             encoding: .utf8
         )
+    }
+
+    private static func appendRuntimeLog(_ message: String) {
+        let formatter = ISO8601DateFormatter()
+        let line = "\(formatter.string(from: Date())) \(message)\n"
+        let url = URL(fileURLWithPath: "/tmp/native-audio-translator-app-runtime.log")
+
+        if let data = line.data(using: .utf8), FileManager.default.fileExists(atPath: url.path) {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+                try? handle.close()
+            }
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 }
