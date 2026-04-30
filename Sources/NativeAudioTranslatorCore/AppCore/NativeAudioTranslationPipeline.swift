@@ -44,6 +44,7 @@ public actor NativeAudioTranslationPipeline {
         lastLiveTranslationSegmentId = nil
         lastStableSubtitleRenderedAt = nil
         runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
+        TranslationHistoryLog.clear()
         RuntimeLog.append("pipeline.start.begin source=\(source.id)")
 
         let frames = try await runtime.audioCapture.start(source: source)
@@ -252,6 +253,11 @@ public actor NativeAudioTranslationPipeline {
                 lastLiveTranslationSegmentId = segment.id
                 lastLiveTranslationText = cached.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
+                TranslationHistoryLog.append(
+                    source: segment.sourceText,
+                    translation: cached.translatedText,
+                    kind: "final.cache"
+                )
                 await renderStableSubtitle(entries: entries, reason: "translation.cache")
                 await runtime.sessionStore.append(segment: segment, translation: cached)
                 return
@@ -269,6 +275,11 @@ public actor NativeAudioTranslationPipeline {
                 lastLiveTranslationSegmentId = segment.id
                 lastLiveTranslationText = translation.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
+                TranslationHistoryLog.append(
+                    source: segment.sourceText,
+                    translation: translation.translatedText,
+                    kind: "final"
+                )
                 await renderStableSubtitle(entries: entries, reason: "translation")
                 await runtime.sessionStore.append(segment: segment, translation: translation)
             } catch is CancellationError {
@@ -434,6 +445,11 @@ public actor NativeAudioTranslationPipeline {
             lastLiveTranslationSegmentId = segment.id
             lastLiveTranslationText = cached.translatedText
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
+            TranslationHistoryLog.append(
+                source: segment.sourceText,
+                translation: cached.translatedText,
+                kind: "live.cache"
+            )
             await renderStableSubtitle(entries: entries, reason: "liveTranslation.cache")
             return
         }
@@ -450,6 +466,11 @@ public actor NativeAudioTranslationPipeline {
             lastLiveTranslationSegmentId = segment.id
             lastLiveTranslationText = translation.translatedText
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
+            TranslationHistoryLog.append(
+                source: segment.sourceText,
+                translation: translation.translatedText,
+                kind: "live"
+            )
             await renderStableSubtitle(entries: entries, reason: "liveTranslation")
         } catch is CancellationError {
             RuntimeLog.append("pipeline.liveTranslation.cancelled")
