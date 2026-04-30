@@ -313,7 +313,10 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return nil
         }
 
-        let continuation = overlapStripper.prepareContinuationText(
+        let continuation = accumulatedSnapshotContinuation(
+            previous: lastFinalizedSpeechSnapshot,
+            incoming: incoming
+        ) ?? overlapStripper.prepareContinuationText(
             previous: lastFinalizedSpeechSnapshot,
             incoming: incoming
         )
@@ -327,6 +330,42 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         }
 
         return continuation
+    }
+
+    private func accumulatedSnapshotContinuation(previous: String, incoming: String) -> String? {
+        let previousWords = previous.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let incomingWords = incoming.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let previousNormalized = previousWords.map(TextNormalization.normalized)
+        let incomingNormalized = incomingWords.map(TextNormalization.normalized)
+        let maxOverlap = min(previousWords.count, incomingWords.count - 1, 40)
+
+        guard maxOverlap >= 4 else {
+            return nil
+        }
+
+        for overlapSize in stride(from: maxOverlap, through: 4, by: -1) {
+            let previousTail = Array(previousNormalized.suffix(overlapSize))
+            let lastStart = incomingWords.count - overlapSize - 1
+
+            guard lastStart >= 0 else {
+                continue
+            }
+
+            for start in 0...lastStart {
+                let incomingSlice = Array(incomingNormalized[start..<start + overlapSize])
+
+                if incomingSlice == previousTail {
+                    let tail = incomingWords.dropFirst(start + overlapSize).joined(separator: " ")
+                    let normalizedTail = TextNormalization.normalized(tail)
+
+                    if normalizedTail.isEmpty == false {
+                        return tail
+                    }
+                }
+            }
+        }
+
+        return nil
     }
 
     private mutating func timeWindowIfNeeded(

@@ -179,6 +179,29 @@ func testTimeWindowStripsAccumulatedSpeechSnapshot() {
     expect(updatedSegment(from: continuation)?.timeBucket == 2, "stripped continuation should keep moving by audio time bucket")
 }
 
+func testTimeWindowStripsRewrittenAccumulatedSpeechSnapshot() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 5_000,
+        maxWordsPerSegment: 0
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "however on the ground the system has a poor track record",
+        timestamp: Date(timeIntervalSince1970: 10)
+    )))
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "however on the ground the system has a poor track record of actually being able to occupy hold and advance deep into enemy territory",
+        timestamp: Date(timeIntervalSince1970: 15.1)
+    )))
+
+    let continuation = stabilizer.accept(.speechPartial(chunk(
+        "however on the ground this system has a very poor track record of actually being able to occupy hold and advance deep into enemy territory so this leaves us where we are now",
+        timestamp: Date(timeIntervalSince1970: 16)
+    )))
+
+    expect(updatedSegment(from: continuation)?.sourceText == "so this leaves us where we are now", "rewritten cumulative snapshot should cut after the previous raw snapshot tail")
+}
+
 func testLongSpeechWindowsIntoSubtitleSegments() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
         timeWindowMs: 0,
@@ -872,6 +895,7 @@ testImmediateDedupe()
 testPauseHoldFinalization()
 testTimeWindowFinalizesStableAudioBucket()
 testTimeWindowStripsAccumulatedSpeechSnapshot()
+testTimeWindowStripsRewrittenAccumulatedSpeechSnapshot()
 testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
 testDuplicateWindowKeepsActiveOriginalEntry()
