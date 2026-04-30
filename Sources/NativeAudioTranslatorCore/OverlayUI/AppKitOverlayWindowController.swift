@@ -93,7 +93,7 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
 
         let targetSize = hostingView.fittingSize
         let width = min(max((screenFrameWidth() ?? 860) * 0.82, 640), 1_080)
-        let height = min(max(targetSize.height, 176), 420)
+        let height = min(max(targetSize.height, 176), 520)
         let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         let origin: NSPoint
 
@@ -154,8 +154,8 @@ private struct OverlayContentView: View {
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .foregroundStyle(translationColor(for: currentEntry))
                         .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.80)
+                        .lineLimit(5)
+                        .minimumScaleFactor(0.78)
                         .shadow(color: .black.opacity(0.94), radius: 2, x: 0, y: 1)
                 }
                 .frame(maxWidth: .infinity)
