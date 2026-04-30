@@ -94,8 +94,19 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
         let targetSize = hostingView.fittingSize
         let width = min(max(targetSize.width, 320), 720)
         let height = min(max(targetSize.height, 72), 260)
-        var frame = panel.frame
-        frame.size = NSSize(width: width, height: height)
+        let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        let origin: NSPoint
+
+        if let screenFrame {
+            origin = NSPoint(
+                x: screenFrame.midX - width / 2,
+                y: screenFrame.minY + 96
+            )
+        } else {
+            origin = panel.frame.origin
+        }
+
+        let frame = NSRect(origin: origin, size: NSSize(width: width, height: height))
         panel.setFrame(frame, display: true, animate: false)
         hostingView.frame = NSRect(origin: .zero, size: frame.size)
     }
