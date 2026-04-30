@@ -4,19 +4,21 @@ public actor SystemAudioCapture: AudioCapturing {
         displayName: "System Audio"
     )
 
-    public init() {}
+    private let backend: any AudioCaptureBackend
+
+    public init(backend: any AudioCaptureBackend = StubAudioCaptureBackend()) {
+        self.backend = backend
+    }
 
     public func availableSources() async throws -> [AudioSourceDescriptor] {
-        [Self.defaultSource]
+        try await backend.availableSources()
     }
 
     public func start(source: AudioSourceDescriptor) async throws -> AsyncStream<AudioFrame> {
-        guard source == Self.defaultSource else {
-            throw AudioCaptureError.sourceUnavailable(source)
-        }
-
-        throw AudioCaptureError.backendUnavailable("ScreenCaptureKit audio backend is not implemented yet")
+        try await backend.start(source: source)
     }
 
-    public func stop() async {}
+    public func stop() async {
+        await backend.stop()
+    }
 }
