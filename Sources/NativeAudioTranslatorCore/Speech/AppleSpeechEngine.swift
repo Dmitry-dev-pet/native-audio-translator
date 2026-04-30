@@ -4,20 +4,16 @@ import Speech
 
 public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
     private let queue = DispatchQueue(label: "NativeAudioTranslator.AppleSpeechEngine")
-    private let stream: AsyncStream<SpeechChunk>
-    private let continuation: AsyncStream<SpeechChunk>.Continuation
 
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    private var stream: AsyncStream<SpeechChunk>?
+    private var continuation: AsyncStream<SpeechChunk>.Continuation?
     private var currentLanguage: LanguageCode?
     private var acceptedFrameCount = 0
 
-    public init() {
-        var continuation: AsyncStream<SpeechChunk>.Continuation?
-        self.stream = AsyncStream { continuation = $0 }
-        self.continuation = continuation!
-    }
+    public init() {}
 
     public func start(language: LanguageCode, mode: ProcessingMode) async throws {
         RuntimeLog.append("appleSpeech.start.begin language=\(language.rawValue) mode=\(mode)")
@@ -36,6 +32,13 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
             throw SpeechRecognitionError.onDeviceRecognitionUnavailable(language)
         }
 
+        var continuation: AsyncStream<SpeechChunk>.Continuation?
+        let stream = AsyncStream<SpeechChunk> { continuation = $0 }
+        guard let continuation else {
+            RuntimeLog.append("appleSpeech.start.streamCreationFailed")
+            throw SpeechRecognitionError.backendUnavailable("Speech event stream was not created")
+        }
+
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         if recognizer.supportsOnDeviceRecognition {
@@ -45,6 +48,10 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
         let task = recognizer.recognitionTask(with: request) { [continuation] result, error in
             if let error {
                 RuntimeLog.append("appleSpeech.task.error \(error)")
+                let nsError = error as NSError
+                if nsError.domain == "kLSRErrorDomain", nsError.code == 201 {
+                    RuntimeLog.append("appleSpeech.issue.dictationDisabled")
+                }
                 continuation.finish()
                 return
             }
@@ -67,6 +74,8 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
             self.recognizer = recognizer
             self.request = request
             self.task = task
+            self.stream = stream
+            self.continuation = continuation
             self.currentLanguage = language
             self.acceptedFrameCount = 0
         }
@@ -89,16 +98,26 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
     }
 
     public func events() -> AsyncStream<SpeechChunk> {
-        stream
+        queue.sync {
+            if let stream {
+                return stream
+            }
+
+            RuntimeLog.append("appleSpeech.events.missingStream")
+            return AsyncStream { $0.finish() }
+        }
     }
 
     public func stop() async {
         queue.sync {
             request?.endAudio()
             task?.finish()
+            continuation?.finish()
             task = nil
             request = nil
             recognizer = nil
+            stream = nil
+            continuation = nil
             currentLanguage = nil
         }
         RuntimeLog.append("appleSpeech.stop.done")

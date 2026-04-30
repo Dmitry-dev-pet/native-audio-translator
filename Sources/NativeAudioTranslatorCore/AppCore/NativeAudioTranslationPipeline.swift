@@ -20,15 +20,23 @@ public actor NativeAudioTranslationPipeline {
     public func start(source: AudioSourceDescriptor) async throws {
         let settings = try await runtime.settingsStore.load()
         self.settings = settings
+        if audioTask != nil || speechTask != nil {
+            RuntimeLog.append("pipeline.start.replacingExistingSession")
+            await stop()
+        }
+
+        audioFrameCount = 0
+        speechChunkCount = 0
         RuntimeLog.append("pipeline.start.begin source=\(source.id)")
+
+        let frames = try await runtime.audioCapture.start(source: source)
+        RuntimeLog.append("pipeline.audio.start.done source=\(source.id)")
 
         try await runtime.speechEngine.start(
             language: settings.sourceLanguage,
             mode: settings.processingMode
         )
         RuntimeLog.append("pipeline.speech.start.done language=\(settings.sourceLanguage.rawValue)")
-        let frames = try await runtime.audioCapture.start(source: source)
-        RuntimeLog.append("pipeline.audio.start.done source=\(source.id)")
 
         await runtime.sessionController.start()
         startAudioPump(frames: frames)
