@@ -418,6 +418,32 @@ func testOverlayWindowControllerStubState() async {
     expect(state.entries == [entry], "overlay window controller should keep entries after hide")
 }
 
+func testNativeAudioTranslatorAssemblyBuildsRuntime() async {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU")
+    )
+    let report = AvailabilityReport(
+        captureStatus: .available,
+        speechStatus: .onDevice,
+        translationStatus: .onDevice
+    )
+    let runtime = NativeAudioTranslatorAssembly(
+        settings: settings,
+        availabilityReport: report
+    ).makeRuntime()
+
+    await runtime.sessionController.prepare()
+    let state = await runtime.sessionController.state
+    expect(state == .ready, "assembly runtime should prepare session controller")
+
+    let loadedSettings = try? await runtime.settingsStore.load()
+    expect(loadedSettings == settings, "assembly runtime should wire settings store")
+
+    let sources = try? await runtime.audioCapture.availableSources()
+    expect(sources == [SystemAudioCapture.defaultSource], "assembly runtime should wire audio capture")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -435,5 +461,6 @@ try await testSystemAudioCaptureStubContract()
 try await testAppleSpeechEngineStubContract()
 try await testAppleTranslationEngineStubContract()
 await testOverlayWindowControllerStubState()
+await testNativeAudioTranslatorAssemblyBuildsRuntime()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, and overlay window checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, and assembly checks passed")
