@@ -1,10 +1,16 @@
 public struct NativeAudioTranslatorAssembly: Sendable {
+    public enum AdapterMode: Sendable {
+        case stub
+        case liveApple
+    }
+
     public var settings: UserSettings
     public var availabilityReport: AvailabilityReport
     public var stabilizationConfig: StabilizationConfig
     public var overlayConfig: OverlayPresentationConfig
     public var translationCacheConfig: TranslationCacheConfig
     public var permissionManager: any PermissionManaging
+    public var adapterMode: AdapterMode
 
     public init(
         settings: UserSettings,
@@ -12,20 +18,27 @@ public struct NativeAudioTranslatorAssembly: Sendable {
         stabilizationConfig: StabilizationConfig = StabilizationConfig(),
         overlayConfig: OverlayPresentationConfig = OverlayPresentationConfig(),
         translationCacheConfig: TranslationCacheConfig = TranslationCacheConfig(),
-        permissionManager: any PermissionManaging = StaticPermissionManager()
+        permissionManager: (any PermissionManaging)? = nil,
+        adapterMode: AdapterMode = .stub
     ) {
         self.settings = settings
         self.availabilityReport = availabilityReport
         self.stabilizationConfig = stabilizationConfig
         self.overlayConfig = overlayConfig
         self.translationCacheConfig = translationCacheConfig
-        self.permissionManager = permissionManager
+        self.permissionManager = permissionManager ?? Self.defaultPermissionManager(for: adapterMode)
+        self.adapterMode = adapterMode
     }
 
     public func makeRuntime() -> NativeAudioTranslatorRuntime {
         let settingsStore = InMemorySettingsStore(settings: settings)
         let sessionStore = InMemorySessionStore()
-        let availabilityChecker = StaticAvailabilityChecker(availabilityReport: availabilityReport)
+        let availabilityChecker: any AvailabilityChecking = switch adapterMode {
+        case .stub:
+            StaticAvailabilityChecker(availabilityReport: availabilityReport)
+        case .liveApple:
+            AppleAvailabilityChecker()
+        }
 
         return NativeAudioTranslatorRuntime(
             sessionController: SessionController(
@@ -33,9 +46,9 @@ public struct NativeAudioTranslatorAssembly: Sendable {
                 availabilityChecker: availabilityChecker,
                 eventLogger: sessionStore
             ),
-            audioCapture: SystemAudioCapture(),
+            audioCapture: SystemAudioCapture(backend: audioBackend()),
             audioFrameConverter: PassthroughAudioFrameConverter(),
-            speechEngine: StubSpeechEngine(),
+            speechEngine: speechEngine(),
             transcriptStabilizer: TranscriptStabilizer(config: stabilizationConfig),
             translationEngine: AppleTranslationEngine(),
             translationCache: TranslationCache(config: translationCacheConfig),
@@ -46,6 +59,33 @@ public struct NativeAudioTranslatorAssembly: Sendable {
             availabilityChecker: availabilityChecker,
             permissionManager: permissionManager
         )
+    }
+
+    private func audioBackend() -> any AudioCaptureBackend {
+        switch adapterMode {
+        case .stub:
+            StubAudioCaptureBackend()
+        case .liveApple:
+            ScreenCaptureKitAudioCaptureBackend()
+        }
+    }
+
+    private func speechEngine() -> any SpeechRecognizing {
+        switch adapterMode {
+        case .stub:
+            StubSpeechEngine()
+        case .liveApple:
+            AppleSpeechEngine()
+        }
+    }
+
+    private static func defaultPermissionManager(for adapterMode: AdapterMode) -> any PermissionManaging {
+        switch adapterMode {
+        case .stub:
+            StaticPermissionManager()
+        case .liveApple:
+            ApplePermissionManager()
+        }
     }
 }
 
@@ -61,7 +101,7 @@ public struct NativeAudioTranslatorRuntime: Sendable {
     public var overlayWindowController: OverlayWindowController
     public var settingsStore: InMemorySettingsStore
     public var sessionStore: InMemorySessionStore
-    public var availabilityChecker: StaticAvailabilityChecker
+    public var availabilityChecker: any AvailabilityChecking
     public var permissionManager: any PermissionManaging
 
     public init(
@@ -76,7 +116,7 @@ public struct NativeAudioTranslatorRuntime: Sendable {
         overlayWindowController: OverlayWindowController,
         settingsStore: InMemorySettingsStore,
         sessionStore: InMemorySessionStore,
-        availabilityChecker: StaticAvailabilityChecker,
+        availabilityChecker: any AvailabilityChecking,
         permissionManager: any PermissionManaging
     ) {
         self.sessionController = sessionController

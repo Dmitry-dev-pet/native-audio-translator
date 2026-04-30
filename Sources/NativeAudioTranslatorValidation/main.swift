@@ -444,6 +444,28 @@ func testNativeAudioTranslatorAssemblyBuildsRuntime() async {
     expect(sources == [SystemAudioCapture.defaultSource], "assembly runtime should wire audio capture")
 }
 
+func testNativeAudioTranslatorAssemblyBuildsLiveRuntime() {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU")
+    )
+    let report = AvailabilityReport(
+        captureStatus: .available,
+        speechStatus: .onDevice,
+        translationStatus: .onDevice
+    )
+    let runtime = NativeAudioTranslatorAssembly(
+        settings: settings,
+        availabilityReport: report,
+        permissionManager: StaticPermissionManager(),
+        adapterMode: .liveApple
+    ).makeRuntime()
+
+    _ = runtime.audioCapture
+    _ = runtime.speechEngine
+    _ = runtime.translationEngine
+}
+
 func testAppleAvailabilityCheckerReportsWithoutPrompting() async {
     let checker = AppleAvailabilityChecker()
     let settings = UserSettings(
@@ -486,6 +508,7 @@ try await testStubSpeechEngineContract()
 try await testAppleTranslationEngineStubContract()
 await testOverlayWindowControllerStubState()
 await testNativeAudioTranslatorAssemblyBuildsRuntime()
+testNativeAudioTranslatorAssemblyBuildsLiveRuntime()
 await testAppleAvailabilityCheckerReportsWithoutPrompting()
 await testStaticPermissionManager()
 
