@@ -288,6 +288,58 @@ func testTranslationCacheTTLAndLimit() {
     expect(cache.count == 0, "cache should prune entries older than TTL")
 }
 
+func testAudioFrameConverterAcceptsSpeechFormat() throws {
+    let converter = PassthroughAudioFrameConverter()
+    let frame = AudioFrame(
+        samples: [0, 0.25, -0.25],
+        sampleRate: 16_000,
+        channelCount: 1,
+        timestamp: Date(timeIntervalSince1970: 1)
+    )
+
+    let converted = try converter.convert(frame, to: .speechMono16k)
+    expect(converted == frame, "passthrough converter should accept speech mono 16k frames")
+}
+
+func testAudioFrameConverterRejectsUnsupportedFormat() {
+    let converter = PassthroughAudioFrameConverter()
+    let frame = AudioFrame(
+        samples: [0, 0.25, -0.25],
+        sampleRate: 44_100,
+        channelCount: 2,
+        timestamp: Date(timeIntervalSince1970: 1)
+    )
+
+    do {
+        _ = try converter.convert(frame, to: .speechMono16k)
+        fatalError("Validation failed: converter should reject unsupported frame format")
+    } catch let error as AudioCaptureError {
+        expect(error == .unsupportedFormat(AudioFrameFormat(sampleRate: 44_100, channelCount: 2)), "converter should report unsupported frame format")
+    } catch {
+        fatalError("Validation failed: converter should throw AudioCaptureError")
+    }
+}
+
+func testSystemAudioCaptureStubContract() async throws {
+    let capture = SystemAudioCapture()
+    let sources = try await capture.availableSources()
+
+    expect(sources == [SystemAudioCapture.defaultSource], "system audio capture stub should expose default source")
+
+    do {
+        _ = try await capture.start(source: SystemAudioCapture.defaultSource)
+        fatalError("Validation failed: system audio capture stub should not start without backend")
+    } catch let error as AudioCaptureError {
+        if case .backendUnavailable = error {
+            return
+        }
+
+        fatalError("Validation failed: system audio capture stub should report backendUnavailable")
+    } catch {
+        fatalError("Validation failed: system audio capture stub should throw AudioCaptureError")
+    }
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -299,5 +351,8 @@ testOverlayPresenterExpiryAndMaxEntries()
 testTranslationCacheNormalizesLookup()
 testTranslationCacheSeparatesTargetLanguages()
 testTranslationCacheTTLAndLimit()
+try testAudioFrameConverterAcceptsSpeechFormat()
+testAudioFrameConverterRejectsUnsupportedFormat()
+try await testSystemAudioCaptureStubContract()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, and translation cache checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, and audio checks passed")
