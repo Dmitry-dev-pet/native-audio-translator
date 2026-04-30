@@ -7,6 +7,11 @@ public actor NativeAudioTranslationPipeline {
     private var speechTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
     private var liveTranslationTask: Task<Void, Never>?
+    private var overlayRenderTask: Task<Void, Never>?
+    private var stableSubtitleRenderTask: Task<Void, Never>?
+    private var pendingOverlayEntries: [OverlayEntry]?
+    private var pendingStableSubtitleEntries: [OverlayEntry]?
+    private var lastStableSubtitleRenderedAt: Date?
     private var audioFrameCount = 0
     private var speechChunkCount = 0
     private var speechRestartCount = 0
@@ -37,6 +42,7 @@ public actor NativeAudioTranslationPipeline {
         lastLiveTranslationSource = ""
         lastLiveTranslationText = ""
         lastLiveTranslationSegmentId = nil
+        lastStableSubtitleRenderedAt = nil
         RuntimeLog.append("pipeline.start.begin source=\(source.id)")
 
         let frames = try await runtime.audioCapture.start(source: source)
@@ -59,10 +65,16 @@ public actor NativeAudioTranslationPipeline {
         speechTask?.cancel()
         silenceTask?.cancel()
         liveTranslationTask?.cancel()
+        overlayRenderTask?.cancel()
+        stableSubtitleRenderTask?.cancel()
         audioTask = nil
         speechTask = nil
         silenceTask = nil
         liveTranslationTask = nil
+        overlayRenderTask = nil
+        stableSubtitleRenderTask = nil
+        pendingOverlayEntries = nil
+        pendingStableSubtitleEntries = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.sessionController.pause()
@@ -73,10 +85,16 @@ public actor NativeAudioTranslationPipeline {
         speechTask?.cancel()
         silenceTask?.cancel()
         liveTranslationTask?.cancel()
+        overlayRenderTask?.cancel()
+        stableSubtitleRenderTask?.cancel()
         audioTask = nil
         speechTask = nil
         silenceTask = nil
         liveTranslationTask = nil
+        overlayRenderTask = nil
+        stableSubtitleRenderTask = nil
+        pendingOverlayEntries = nil
+        pendingStableSubtitleEntries = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.overlayWindowController.hide()
@@ -204,9 +222,11 @@ public actor NativeAudioTranslationPipeline {
             } else {
                 LiveStatusLog.write(state: .partial, source: segment.sourceText)
             }
-            await runtime.overlayWindowController.render(entries: entries)
-            await runtime.overlayWindowController.show()
-            RuntimeLog.append("pipeline.overlay.render entries=\(entries.count)")
+            if lastLiveTranslationText.isEmpty {
+                scheduleOverlayRender(entries: entries)
+            } else {
+                RuntimeLog.append("pipeline.overlay.deferPartialUntilTranslation entries=\(entries.count)")
+            }
             scheduleLiveTranslation(for: segment, settings: settings)
 
         case let .segmentFinalized(segment):
@@ -214,8 +234,11 @@ public actor NativeAudioTranslationPipeline {
             liveTranslationTask?.cancel()
             var entries = runtime.overlayPresenter.accept(.transcriptFinalized(segment))
             LiveStatusLog.write(state: .finalized, source: segment.sourceText)
-            await runtime.overlayWindowController.render(entries: entries)
-            await runtime.overlayWindowController.show()
+            if lastLiveTranslationText.isEmpty {
+                await renderOverlay(entries: entries, reason: "finalized")
+            } else {
+                RuntimeLog.append("pipeline.overlay.deferFinalizedUntilTranslation entries=\(entries.count)")
+            }
             await runtime.sessionStore.append(segment: segment, translation: nil)
 
             if let cached = runtime.translationCache.value(
@@ -227,7 +250,7 @@ public actor NativeAudioTranslationPipeline {
                 lastLiveTranslationSegmentId = segment.id
                 lastLiveTranslationText = cached.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
-                await runtime.overlayWindowController.render(entries: entries)
+                await renderStableSubtitle(entries: entries, reason: "translation.cache")
                 await runtime.sessionStore.append(segment: segment, translation: cached)
                 return
             }
@@ -244,7 +267,7 @@ public actor NativeAudioTranslationPipeline {
                 lastLiveTranslationSegmentId = segment.id
                 lastLiveTranslationText = translation.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
-                await runtime.overlayWindowController.render(entries: entries)
+                await renderStableSubtitle(entries: entries, reason: "translation")
                 await runtime.sessionStore.append(segment: segment, translation: translation)
             } catch {
                 RuntimeLog.append("pipeline.translation.error \(error)")
@@ -264,6 +287,90 @@ public actor NativeAudioTranslationPipeline {
                 message: "Transcript segment dropped: \(reason)"
             ))
         }
+    }
+
+    private func scheduleOverlayRender(entries: [OverlayEntry]) {
+        pendingOverlayEntries = entries
+
+        guard overlayRenderTask == nil else {
+            return
+        }
+
+        overlayRenderTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 300_000_000)
+            } catch {
+                return
+            }
+
+            await self?.flushPendingOverlayRender()
+        }
+    }
+
+    private func flushPendingOverlayRender() async {
+        overlayRenderTask = nil
+
+        guard let entries = pendingOverlayEntries else {
+            return
+        }
+
+        pendingOverlayEntries = nil
+        await renderOverlay(entries: entries, reason: "partial.coalesced")
+    }
+
+    private func renderOverlay(entries: [OverlayEntry], reason: String) async {
+        overlayRenderTask?.cancel()
+        overlayRenderTask = nil
+        pendingOverlayEntries = nil
+        await runtime.overlayWindowController.render(entries: entries)
+        await runtime.overlayWindowController.show()
+        RuntimeLog.append("pipeline.overlay.render reason=\(reason) entries=\(entries.count)")
+    }
+
+    private func renderStableSubtitle(entries: [OverlayEntry], reason: String) async {
+        let now = Date()
+        let minimumDisplaySeconds: TimeInterval = 1.2
+
+        if let lastStableSubtitleRenderedAt {
+            let elapsed = now.timeIntervalSince(lastStableSubtitleRenderedAt)
+            if elapsed < minimumDisplaySeconds {
+                pendingStableSubtitleEntries = entries
+
+                if stableSubtitleRenderTask == nil {
+                    let delay = UInt64((minimumDisplaySeconds - elapsed) * 1_000_000_000)
+                    stableSubtitleRenderTask = Task { [weak self] in
+                        do {
+                            try await Task.sleep(nanoseconds: delay)
+                        } catch {
+                            return
+                        }
+
+                        await self?.flushPendingStableSubtitleRender()
+                    }
+                }
+
+                RuntimeLog.append("pipeline.overlay.throttleStable reason=\(reason)")
+                return
+            }
+        }
+
+        stableSubtitleRenderTask?.cancel()
+        stableSubtitleRenderTask = nil
+        pendingStableSubtitleEntries = nil
+        lastStableSubtitleRenderedAt = now
+        await renderOverlay(entries: entries, reason: reason)
+    }
+
+    private func flushPendingStableSubtitleRender() async {
+        stableSubtitleRenderTask = nil
+
+        guard let entries = pendingStableSubtitleEntries else {
+            return
+        }
+
+        pendingStableSubtitleEntries = nil
+        lastStableSubtitleRenderedAt = Date()
+        await renderOverlay(entries: entries, reason: "translation.throttled")
     }
 
     private func scheduleLiveTranslation(for segment: TranscriptSegment, settings: UserSettings) {
@@ -317,7 +424,7 @@ public actor NativeAudioTranslationPipeline {
             lastLiveTranslationSegmentId = segment.id
             lastLiveTranslationText = cached.translatedText
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
-            await runtime.overlayWindowController.render(entries: entries)
+            await renderStableSubtitle(entries: entries, reason: "liveTranslation.cache")
             return
         }
 
@@ -333,7 +440,7 @@ public actor NativeAudioTranslationPipeline {
             lastLiveTranslationSegmentId = segment.id
             lastLiveTranslationText = translation.translatedText
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
-            await runtime.overlayWindowController.render(entries: entries)
+            await renderStableSubtitle(entries: entries, reason: "liveTranslation")
         } catch is CancellationError {
             RuntimeLog.append("pipeline.liveTranslation.cancelled")
         } catch {
