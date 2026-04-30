@@ -464,6 +464,7 @@ func testNativeAudioTranslatorAssemblyBuildsLiveRuntime() {
     _ = runtime.audioCapture
     _ = runtime.speechEngine
     _ = runtime.translationEngine
+    expect(runtime.overlayWindowController is AppKitOverlayWindowController, "live assembly should wire AppKit overlay controller")
 }
 
 func testAppleAvailabilityCheckerReportsWithoutPrompting() async {

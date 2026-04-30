@@ -53,7 +53,7 @@ public struct NativeAudioTranslatorAssembly: Sendable {
             translationEngine: AppleTranslationEngine(),
             translationCache: TranslationCache(config: translationCacheConfig),
             overlayPresenter: OverlayPresenter(config: overlayConfig),
-            overlayWindowController: OverlayWindowController(),
+            overlayWindowController: overlayWindowController(),
             settingsStore: settingsStore,
             sessionStore: sessionStore,
             availabilityChecker: availabilityChecker,
@@ -79,6 +79,15 @@ public struct NativeAudioTranslatorAssembly: Sendable {
         }
     }
 
+    private func overlayWindowController() -> any OverlayWindowControlling {
+        switch adapterMode {
+        case .stub:
+            OverlayWindowController()
+        case .liveApple:
+            AppKitOverlayWindowController()
+        }
+    }
+
     private static func defaultPermissionManager(for adapterMode: AdapterMode) -> any PermissionManaging {
         switch adapterMode {
         case .stub:
@@ -98,7 +107,7 @@ public struct NativeAudioTranslatorRuntime: Sendable {
     public var translationEngine: AppleTranslationEngine
     public var translationCache: TranslationCache
     public var overlayPresenter: OverlayPresenter
-    public var overlayWindowController: OverlayWindowController
+    public var overlayWindowController: any OverlayWindowControlling
     public var settingsStore: InMemorySettingsStore
     public var sessionStore: InMemorySessionStore
     public var availabilityChecker: any AvailabilityChecking
@@ -113,7 +122,7 @@ public struct NativeAudioTranslatorRuntime: Sendable {
         translationEngine: AppleTranslationEngine,
         translationCache: TranslationCache,
         overlayPresenter: OverlayPresenter,
-        overlayWindowController: OverlayWindowController,
+        overlayWindowController: any OverlayWindowControlling,
         settingsStore: InMemorySettingsStore,
         sessionStore: InMemorySessionStore,
         availabilityChecker: any AvailabilityChecking,
