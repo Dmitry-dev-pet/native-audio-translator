@@ -12,6 +12,8 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
     private var continuation: AsyncStream<SpeechChunk>.Continuation?
     private var currentLanguage: LanguageCode?
     private var acceptedFrameCount = 0
+    private var isStopping = false
+    private var lastEnd: SpeechRecognitionSessionEnd?
 
     public init() {}
 
@@ -45,13 +47,12 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
             request.requiresOnDeviceRecognition = mode != .allowNetworkFallback
         }
 
-        let task = recognizer.recognitionTask(with: request) { [continuation] result, error in
+        let task = recognizer.recognitionTask(with: request) { [weak self, continuation] result, error in
             if let error {
                 RuntimeLog.append("appleSpeech.task.error \(error)")
                 let nsError = error as NSError
-                if nsError.domain == "kLSRErrorDomain", nsError.code == 201 {
-                    RuntimeLog.append("appleSpeech.issue.dictationDisabled")
-                }
+                let end = Self.sessionEnd(for: nsError)
+                self?.finishCurrentSession(end)
                 continuation.finish()
                 return
             }
@@ -78,6 +79,8 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
             self.continuation = continuation
             self.currentLanguage = language
             self.acceptedFrameCount = 0
+            self.isStopping = false
+            self.lastEnd = nil
         }
         RuntimeLog.append("appleSpeech.start.done supportsOnDevice=\(recognizer.supportsOnDeviceRecognition)")
     }
@@ -108,8 +111,16 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
         }
     }
 
+    public func lastSessionEnd() async -> SpeechRecognitionSessionEnd? {
+        queue.sync {
+            lastEnd
+        }
+    }
+
     public func stop() async {
         queue.sync {
+            isStopping = true
+            lastEnd = .stopped
             request?.endAudio()
             task?.finish()
             continuation?.finish()
@@ -121,6 +132,39 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
             currentLanguage = nil
         }
         RuntimeLog.append("appleSpeech.stop.done")
+    }
+
+    private func finishCurrentSession(_ end: SpeechRecognitionSessionEnd) {
+        queue.sync {
+            if isStopping {
+                lastEnd = .stopped
+                return
+            }
+
+            lastEnd = end
+            switch end {
+            case .dictationDisabled:
+                RuntimeLog.append("appleSpeech.issue.dictationDisabled")
+            case .noSpeechDetected:
+                RuntimeLog.append("appleSpeech.issue.noSpeechDetected")
+            case let .failed(message):
+                RuntimeLog.append("appleSpeech.issue.failed \(message)")
+            case .stopped:
+                break
+            }
+        }
+    }
+
+    private static func sessionEnd(for error: NSError) -> SpeechRecognitionSessionEnd {
+        if error.domain == "kLSRErrorDomain", error.code == 201 {
+            return .dictationDisabled
+        }
+
+        if error.domain == "kAFAssistantErrorDomain", error.code == 1110 {
+            return .noSpeechDetected
+        }
+
+        return .failed("\(error.domain)#\(error.code)")
     }
 }
 

@@ -13,5 +13,9 @@ public struct StubSpeechEngine: SpeechRecognizing {
         }
     }
 
+    public func lastSessionEnd() async -> SpeechRecognitionSessionEnd? {
+        nil
+    }
+
     public func stop() async {}
 }

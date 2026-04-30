@@ -7,6 +7,7 @@ public actor NativeAudioTranslationPipeline {
     private var speechTask: Task<Void, Never>?
     private var audioFrameCount = 0
     private var speechChunkCount = 0
+    private var speechRestartCount = 0
 
     public init(runtime: NativeAudioTranslatorRuntime) {
         self.runtime = runtime
@@ -27,6 +28,7 @@ public actor NativeAudioTranslationPipeline {
 
         audioFrameCount = 0
         speechChunkCount = 0
+        speechRestartCount = 0
         RuntimeLog.append("pipeline.start.begin source=\(source.id)")
 
         let frames = try await runtime.audioCapture.start(source: source)
@@ -93,7 +95,40 @@ public actor NativeAudioTranslationPipeline {
             for await chunk in runtime.speechEngine.events() {
                 await self?.handleSpeechChunk(chunk, settings: settings)
             }
-            RuntimeLog.append("pipeline.speechPump.finished")
+            await self?.handleSpeechPumpFinished(settings: settings)
+        }
+    }
+
+    private func handleSpeechPumpFinished(settings: UserSettings) async {
+        let end = await runtime.speechEngine.lastSessionEnd()
+        RuntimeLog.append("pipeline.speechPump.finished end=\(String(describing: end))")
+
+        guard audioTask != nil else {
+            return
+        }
+
+        guard end?.isRecoverable == true else {
+            return
+        }
+
+        speechRestartCount += 1
+        RuntimeLog.append("pipeline.speech.restart.begin reason=\(String(describing: end)) count=\(speechRestartCount)")
+        await runtime.speechEngine.stop()
+
+        do {
+            try await runtime.speechEngine.start(
+                language: settings.sourceLanguage,
+                mode: settings.processingMode
+            )
+            RuntimeLog.append("pipeline.speech.restart.done count=\(speechRestartCount)")
+            startSpeechPump(settings: settings)
+        } catch {
+            RuntimeLog.append("pipeline.speech.restart.error \(error)")
+            await runtime.sessionStore.append(SessionEvent(
+                timestamp: .now,
+                kind: .engineError,
+                message: "Speech restart failed: \(error.localizedDescription)"
+            ))
         }
     }
 
