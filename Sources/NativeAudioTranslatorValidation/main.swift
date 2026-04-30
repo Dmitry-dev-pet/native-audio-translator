@@ -392,6 +392,32 @@ func testAppleTranslationEngineStubContract() async throws {
     }
 }
 
+func testOverlayWindowControllerStubState() async {
+    let controller = OverlayWindowController()
+    let entry = OverlayEntry(
+        source: "hello",
+        translation: "привет",
+        displayState: .translated,
+        createdAt: Date(timeIntervalSince1970: 1),
+        updatedAt: Date(timeIntervalSince1970: 1),
+        expiresAt: nil
+    )
+
+    await controller.show()
+    await controller.setLocked(true)
+    await controller.render(entries: [entry])
+
+    var state = await controller.state
+    expect(state.isVisible == true, "overlay window controller should track visible state")
+    expect(state.isLocked == true, "overlay window controller should track locked state")
+    expect(state.entries == [entry], "overlay window controller should retain rendered entries")
+
+    await controller.hide()
+    state = await controller.state
+    expect(state.isVisible == false, "overlay window controller should hide without clearing entries")
+    expect(state.entries == [entry], "overlay window controller should keep entries after hide")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -408,5 +434,6 @@ testAudioFrameConverterRejectsUnsupportedFormat()
 try await testSystemAudioCaptureStubContract()
 try await testAppleSpeechEngineStubContract()
 try await testAppleTranslationEngineStubContract()
+await testOverlayWindowControllerStubState()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, and translation checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, and overlay window checks passed")
