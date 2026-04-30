@@ -298,6 +298,35 @@ func testOverlayPresenterFinalizedExpiryAndTranslationGrace() {
     expect(entries.first?.expiresAt == finalizedAt.addingTimeInterval(1.5), "translation should extend expiry by grace")
 }
 
+func testOverlayPresenterDoesNotCopyPreviousTranslationToNewPartial() {
+    var presenter = OverlayPresenter()
+    let first = segment(
+        text: "hello world",
+        startedAt: Date(timeIntervalSince1970: 1),
+        finalizedAt: Date(timeIntervalSince1970: 2),
+        status: .finalized
+    )
+    let translation = TranslationSegment(
+        sourceSegmentId: first.id,
+        translatedText: "привет, мир",
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        createdAt: Date(timeIntervalSince1970: 3)
+    )
+
+    _ = presenter.accept(.transcriptFinalized(first))
+    _ = presenter.accept(.translationCompleted(translation, source: first))
+
+    let next = segment(
+        text: "new sentence",
+        startedAt: Date(timeIntervalSince1970: 4),
+        status: .partial
+    )
+    let entries = presenter.accept(.transcriptUpdated(next))
+
+    expect(entries.last?.source == "new sentence", "new partial should be appended as the active overlay entry")
+    expect(entries.last?.translation == nil, "new partial should not repeat the previous translation")
+}
+
 func testOverlayPresenterExpiryAndMaxEntries() {
     var presenter = OverlayPresenter(config: OverlayPresentationConfig(
         maxVisibleEntries: 2,
@@ -658,6 +687,7 @@ testPostFinalPartialContinuationUsesOnlyNewTail()
 await testSessionControllerPrepareAndStart()
 testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
+testOverlayPresenterDoesNotCopyPreviousTranslationToNewPartial()
 testOverlayPresenterExpiryAndMaxEntries()
 testTranslationCacheNormalizesLookup()
 testTranslationCacheSeparatesTargetLanguages()

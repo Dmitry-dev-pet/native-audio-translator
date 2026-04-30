@@ -68,7 +68,7 @@ public struct OverlayPresenter: OverlayPresenting {
             entries.append(OverlayEntry(
                 id: segment.id,
                 source: segment.sourceText,
-                translation: state == .partial ? lastTranslation : nil,
+                translation: nil,
                 displayState: state,
                 createdAt: segment.startedAt,
                 updatedAt: now,
