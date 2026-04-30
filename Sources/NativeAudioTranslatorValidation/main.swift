@@ -203,6 +203,91 @@ func testOverlayPresenterExpiryAndMaxEntries() {
     expect(visible.map(\.source) == ["three"], "overlay expiry should remove expired entries")
 }
 
+func testTranslationCacheNormalizesLookup() {
+    var cache = TranslationCache(config: TranslationCacheConfig(maxEntries: 4, ttlSeconds: 60))
+    let target = LanguageCode(rawValue: "ru-RU")
+    let translation = TranslationSegment(
+        sourceSegmentId: UUID(),
+        translatedText: "привет, мир",
+        targetLanguage: target,
+        createdAt: Date(timeIntervalSince1970: 1)
+    )
+
+    cache.insert(
+        translation,
+        sourceText: "Hello   World",
+        now: Date(timeIntervalSince1970: 2)
+    )
+
+    let hit = cache.value(
+        sourceText: "  hello world  ",
+        targetLanguage: target,
+        now: Date(timeIntervalSince1970: 3)
+    )
+
+    expect(hit?.translatedText == "привет, мир", "translation cache should normalize source text on lookup")
+}
+
+func testTranslationCacheSeparatesTargetLanguages() {
+    var cache = TranslationCache(config: TranslationCacheConfig(maxEntries: 4, ttlSeconds: 60))
+    let russian = LanguageCode(rawValue: "ru-RU")
+    let hindi = LanguageCode(rawValue: "hi-IN")
+    let translation = TranslationSegment(
+        sourceSegmentId: UUID(),
+        translatedText: "привет",
+        targetLanguage: russian,
+        createdAt: Date(timeIntervalSince1970: 1)
+    )
+
+    cache.insert(
+        translation,
+        sourceText: "hello",
+        now: Date(timeIntervalSince1970: 1)
+    )
+
+    let miss = cache.value(
+        sourceText: "hello",
+        targetLanguage: hindi,
+        now: Date(timeIntervalSince1970: 2)
+    )
+
+    expect(miss == nil, "translation cache should key entries by target language")
+}
+
+func testTranslationCacheTTLAndLimit() {
+    var cache = TranslationCache(config: TranslationCacheConfig(maxEntries: 2, ttlSeconds: 10))
+    let target = LanguageCode(rawValue: "ru-RU")
+    let first = TranslationSegment(
+        sourceSegmentId: UUID(),
+        translatedText: "один",
+        targetLanguage: target,
+        createdAt: Date(timeIntervalSince1970: 1)
+    )
+    let second = TranslationSegment(
+        sourceSegmentId: UUID(),
+        translatedText: "два",
+        targetLanguage: target,
+        createdAt: Date(timeIntervalSince1970: 2)
+    )
+    let third = TranslationSegment(
+        sourceSegmentId: UUID(),
+        translatedText: "три",
+        targetLanguage: target,
+        createdAt: Date(timeIntervalSince1970: 3)
+    )
+
+    cache.insert(first, sourceText: "one", now: Date(timeIntervalSince1970: 1))
+    cache.insert(second, sourceText: "two", now: Date(timeIntervalSince1970: 2))
+    _ = cache.value(sourceText: "one", targetLanguage: target, now: Date(timeIntervalSince1970: 3))
+    cache.insert(third, sourceText: "three", now: Date(timeIntervalSince1970: 4))
+
+    expect(cache.value(sourceText: "two", targetLanguage: target, now: Date(timeIntervalSince1970: 5)) == nil, "cache should evict least recently used entry when over limit")
+    expect(cache.value(sourceText: "one", targetLanguage: target, now: Date(timeIntervalSince1970: 5))?.translatedText == "один", "cache hit should refresh last accessed time")
+
+    cache.pruneExpired(now: Date(timeIntervalSince1970: 20))
+    expect(cache.count == 0, "cache should prune entries older than TTL")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -211,5 +296,8 @@ await testSessionControllerPrepareAndStart()
 testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
 testOverlayPresenterExpiryAndMaxEntries()
+testTranslationCacheNormalizesLookup()
+testTranslationCacheSeparatesTargetLanguages()
+testTranslationCacheTTLAndLimit()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, and overlay checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, and translation cache checks passed")
