@@ -11,6 +11,9 @@ APP_DIR=".build/${APP_NAME}.app"
 CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+SIGNING_KEYCHAIN="${PWD}/.build/native-audio-translator-signing.keychain-db"
+SIGNING_PASSWORD="${NATIVE_AUDIO_TRANSLATOR_KEYCHAIN_PASSWORD:-native-audio-translator}"
+SIGNING_IDENTITY="Native Audio Translator Local"
 
 swift build --product "${PRODUCT_NAME}" ${SWIFT_BUILD_FLAGS:-} >&2
 
@@ -22,8 +25,69 @@ cp "packaging/macos/Info.plist" "${CONTENTS_DIR}/Info.plist"
 
 chmod +x "${MACOS_DIR}/${PRODUCT_NAME}"
 
+ensure_signing_identity() {
+  if security find-identity -v -p codesigning "${SIGNING_KEYCHAIN}" 2>/dev/null | grep -q "${SIGNING_IDENTITY}"; then
+    return
+  fi
+
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  local openssl_config="${tmp_dir}/openssl.cnf"
+  local key_path="${tmp_dir}/signing.key"
+  local cert_path="${tmp_dir}/signing.crt"
+  local p12_path="${tmp_dir}/signing.p12"
+
+  cat > "${openssl_config}" <<EOF
+[ req ]
+distinguished_name = dn
+x509_extensions = v3_req
+prompt = no
+
+[ dn ]
+CN = ${SIGNING_IDENTITY}
+
+[ v3_req ]
+keyUsage = critical, digitalSignature
+extendedKeyUsage = codeSigning
+basicConstraints = critical, CA:false
+subjectKeyIdentifier = hash
+EOF
+
+  rm -f "${SIGNING_KEYCHAIN}"
+  openssl req -newkey rsa:2048 -nodes -x509 -days 3650 \
+    -config "${openssl_config}" \
+    -extensions v3_req \
+    -keyout "${key_path}" \
+    -out "${cert_path}" >&2
+  openssl pkcs12 -export \
+    -inkey "${key_path}" \
+    -in "${cert_path}" \
+    -name "${SIGNING_IDENTITY}" \
+    -out "${p12_path}" \
+    -passout "pass:${SIGNING_PASSWORD}" >&2
+
+  security create-keychain -p "${SIGNING_PASSWORD}" "${SIGNING_KEYCHAIN}" >&2
+  security unlock-keychain -p "${SIGNING_PASSWORD}" "${SIGNING_KEYCHAIN}" >&2
+  security import "${p12_path}" \
+    -k "${SIGNING_KEYCHAIN}" \
+    -P "${SIGNING_PASSWORD}" \
+    -T /usr/bin/codesign >&2
+  security add-trusted-cert -r trustRoot -k "${SIGNING_KEYCHAIN}" "${cert_path}" >&2
+  security set-key-partition-list \
+    -S apple-tool:,apple:,codesign: \
+    -s \
+    -k "${SIGNING_PASSWORD}" \
+    "${SIGNING_KEYCHAIN}" >&2
+}
+
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "${APP_DIR}" >&2
+  ensure_signing_identity
+  security list-keychains -d user -s \
+    "${SIGNING_KEYCHAIN}" \
+    "${HOME}/Library/Keychains/login.keychain-db" \
+    /Library/Keychains/System.keychain >&2
+  xattr -cr "${APP_DIR}"
+  codesign --force --sign "${SIGNING_IDENTITY}" "${APP_DIR}" >&2
 fi
 
 echo "${APP_DIR}"
