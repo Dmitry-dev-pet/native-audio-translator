@@ -3,6 +3,7 @@ import ScreenCaptureKit
 
 public actor ScreenCaptureKitAudioCaptureBackend: AudioCaptureBackend {
     private var stream: SCStream?
+    private var output: ScreenCaptureKitAudioOutput?
 
     public init() {}
 
@@ -40,6 +41,8 @@ public actor ScreenCaptureKitAudioCaptureBackend: AudioCaptureBackend {
         try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: output.queue)
         try await stream.startCapture()
 
+        RuntimeLog.append("screenCaptureKit.startCapture.done displayID=\(display.displayID)")
+        self.output = output
         self.stream = stream
         return output.frames
     }
@@ -50,6 +53,8 @@ public actor ScreenCaptureKitAudioCaptureBackend: AudioCaptureBackend {
         }
 
         try? await stream.stopCapture()
+        output?.finish()
+        output = nil
         self.stream = nil
     }
 
@@ -63,6 +68,7 @@ private final class ScreenCaptureKitAudioOutput: NSObject, SCStreamOutput, @unch
 
     private let continuation: AsyncStream<AudioFrame>.Continuation
     let frames: AsyncStream<AudioFrame>
+    private var sampleBufferCount = 0
 
     override init() {
         var continuation: AsyncStream<AudioFrame>.Continuation?
@@ -73,14 +79,24 @@ private final class ScreenCaptureKitAudioOutput: NSObject, SCStreamOutput, @unch
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio, sampleBuffer.isValid else {
+            RuntimeLog.append("screenCaptureKit.sampleBuffer.ignored type=\(type) valid=\(sampleBuffer.isValid)")
             return
         }
 
         guard let frame = AudioFrame(sampleBuffer: sampleBuffer) else {
+            RuntimeLog.append("screenCaptureKit.sampleBuffer.decodeFailed")
             return
         }
 
+        sampleBufferCount += 1
+        if sampleBufferCount <= 5 || sampleBufferCount % 50 == 0 {
+            RuntimeLog.append("screenCaptureKit.sampleBuffer.audio count=\(sampleBufferCount) samples=\(frame.samples.count)")
+        }
         continuation.yield(frame)
+    }
+
+    func finish() {
+        continuation.finish()
     }
 }
 

@@ -11,6 +11,7 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var currentLanguage: LanguageCode?
+    private var acceptedFrameCount = 0
 
     public init() {
         var continuation: AsyncStream<SpeechChunk>.Continuation?
@@ -19,15 +20,19 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
     }
 
     public func start(language: LanguageCode, mode: ProcessingMode) async throws {
+        RuntimeLog.append("appleSpeech.start.begin language=\(language.rawValue) mode=\(mode)")
         guard SFSpeechRecognizer.authorizationStatus() == .authorized else {
+            RuntimeLog.append("appleSpeech.start.permissionMissing")
             throw SpeechRecognitionError.permissionMissing
         }
 
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.rawValue)) else {
+            RuntimeLog.append("appleSpeech.start.unsupportedLanguage \(language.rawValue)")
             throw SpeechRecognitionError.unsupportedLanguage(language)
         }
 
         if mode == .offlineOnly, recognizer.supportsOnDeviceRecognition == false {
+            RuntimeLog.append("appleSpeech.start.onDeviceUnavailable \(language.rawValue)")
             throw SpeechRecognitionError.onDeviceRecognitionUnavailable(language)
         }
 
@@ -38,7 +43,8 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
         }
 
         let task = recognizer.recognitionTask(with: request) { [continuation] result, error in
-            if error != nil {
+            if let error {
+                RuntimeLog.append("appleSpeech.task.error \(error)")
                 continuation.finish()
                 return
             }
@@ -47,6 +53,7 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
                 return
             }
 
+            RuntimeLog.append("appleSpeech.task.result isFinal=\(result.isFinal) chars=\(result.bestTranscription.formattedString.count)")
             continuation.yield(SpeechChunk(
                 text: result.bestTranscription.formattedString,
                 timestamp: Date(),
@@ -61,15 +68,22 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
             self.request = request
             self.task = task
             self.currentLanguage = language
+            self.acceptedFrameCount = 0
         }
+        RuntimeLog.append("appleSpeech.start.done supportsOnDevice=\(recognizer.supportsOnDeviceRecognition)")
     }
 
     public func accept(_ frame: AudioFrame) async {
         guard let buffer = AVAudioPCMBuffer(audioFrame: frame) else {
+            RuntimeLog.append("appleSpeech.accept.bufferConversionFailed samples=\(frame.samples.count) sampleRate=\(frame.sampleRate) channels=\(frame.channelCount)")
             return
         }
 
         queue.sync {
+            acceptedFrameCount += 1
+            if acceptedFrameCount <= 5 || acceptedFrameCount % 50 == 0 {
+                RuntimeLog.append("appleSpeech.accept.frame count=\(acceptedFrameCount) frameLength=\(buffer.frameLength)")
+            }
             request?.append(buffer)
         }
     }
@@ -87,6 +101,7 @@ public final class AppleSpeechEngine: SpeechRecognizing, @unchecked Sendable {
             recognizer = nil
             currentLanguage = nil
         }
+        RuntimeLog.append("appleSpeech.stop.done")
     }
 }
 

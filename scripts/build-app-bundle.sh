@@ -102,6 +102,8 @@ if command -v codesign >/dev/null 2>&1; then
     "${HOME}/Library/Keychains/login.keychain-db" \
     /Library/Keychains/System.keychain >&2
   xattr -cr "${APP_DIR}"
+  find "${APP_DIR}" -exec xattr -d com.apple.FinderInfo {} + 2>/dev/null || true
+  find "${APP_DIR}" -exec xattr -d 'com.apple.fileprovider.fpfs#P' {} + 2>/dev/null || true
   codesign --force --sign "${SIGNING_IDENTITY}" --keychain "${SIGNING_KEYCHAIN}" "${APP_DIR}" >&2
 fi
 
