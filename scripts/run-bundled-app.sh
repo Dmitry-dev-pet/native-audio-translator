@@ -2,6 +2,5 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-APP_DIR="$(./scripts/build-app-bundle.sh)"
-open "${APP_DIR}"
-echo "Opened ${APP_DIR}"
+echo "Deprecated: use ./scripts/build-app-bundle.sh only before granting permissions, then ./scripts/open-app.sh." >&2
+exec ./scripts/open-app.sh
