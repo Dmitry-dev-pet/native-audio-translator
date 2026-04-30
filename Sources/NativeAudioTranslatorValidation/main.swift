@@ -490,6 +490,27 @@ func testStaticPermissionManager() async {
     expect(speechStatus == .denied, "static permission manager should return configured speech status")
 }
 
+func testNativeAudioTranslationPipelinePrepare() async throws {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU")
+    )
+    let report = AvailabilityReport(
+        captureStatus: .available,
+        speechStatus: .onDevice,
+        translationStatus: .onDevice
+    )
+    let runtime = NativeAudioTranslatorAssembly(
+        settings: settings,
+        availabilityReport: report
+    ).makeRuntime()
+    let pipeline = NativeAudioTranslationPipeline(runtime: runtime)
+
+    try await pipeline.prepare()
+    let state = await runtime.sessionController.state
+    expect(state == .ready, "pipeline prepare should prepare session controller")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -511,5 +532,6 @@ await testNativeAudioTranslatorAssemblyBuildsRuntime()
 testNativeAudioTranslatorAssemblyBuildsLiveRuntime()
 await testAppleAvailabilityCheckerReportsWithoutPrompting()
 await testStaticPermissionManager()
+try await testNativeAudioTranslationPipelinePrepare()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, availability, and permission checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, availability, permission, and pipeline checks passed")
