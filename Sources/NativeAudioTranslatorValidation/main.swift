@@ -78,9 +78,35 @@ func testInterSegmentDuplicateDrop() {
     expect(duplicate == [.segmentDropped(reason: .duplicate)], "duplicate finalized segment should be dropped")
 }
 
+func testSessionControllerPrepareAndStart() async {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU")
+    )
+    let report = AvailabilityReport(
+        captureStatus: .available,
+        speechStatus: .onDevice,
+        translationStatus: .onDevice
+    )
+    let controller = SessionController(
+        settingsStore: InMemorySettingsStore(settings: settings),
+        availabilityChecker: StaticAvailabilityChecker(availabilityReport: report),
+        eventLogger: InMemorySessionStore()
+    )
+
+    await controller.prepare()
+    let preparedState = await controller.state
+    expect(preparedState == .ready, "prepare should move available session to ready")
+
+    await controller.start()
+    let startedState = await controller.state
+    expect(startedState == .recognizing, "start should move ready session to recognizing")
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testInterSegmentDuplicateDrop()
+await testSessionControllerPrepareAndStart()
 
-print("NativeAudioTranslatorValidation: smoke and transcript stabilization checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, and session checks passed")

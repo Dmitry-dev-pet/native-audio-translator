@@ -1,6 +1,6 @@
 import Foundation
 
-public protocol OverlayPresenting {
+public protocol OverlayPresenting: Sendable {
     mutating func accept(_ event: OverlayInputEvent) -> [OverlayEntry]
     mutating func expire(now: Date) -> [OverlayEntry]
 }

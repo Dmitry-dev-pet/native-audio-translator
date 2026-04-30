@@ -1,4 +1,4 @@
-public protocol Translating {
+public protocol Translating: Sendable {
     func availability(
         source: LanguageCode,
         target: LanguageCode,
