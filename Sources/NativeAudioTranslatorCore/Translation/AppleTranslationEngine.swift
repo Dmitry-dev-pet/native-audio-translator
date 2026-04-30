@@ -1,4 +1,5 @@
 import Foundation
+import Translation
 
 public struct AppleTranslationEngine: Translating {
     public init() {}
@@ -8,7 +9,26 @@ public struct AppleTranslationEngine: Translating {
         target: LanguageCode,
         mode: ProcessingMode
     ) async -> TranslationAvailability {
-        .unavailable(reason: "Apple Translation backend is not implemented yet")
+        let availability = LanguageAvailability()
+        let status = await availability.status(
+            from: Locale.Language(identifier: source.rawValue),
+            to: Locale.Language(identifier: target.rawValue)
+        )
+
+        switch status {
+        case .installed:
+            return .onDevice
+        case .supported:
+            if mode == .offlineOnly {
+                return .unavailable(reason: "Translation language pack is not installed")
+            }
+
+            return .networkFallbackAvailable
+        case .unsupported:
+            return .unavailable(reason: "Unsupported language pair")
+        @unknown default:
+            return .unavailable(reason: "Unknown translation availability")
+        }
     }
 
     public func translate(
@@ -19,6 +39,36 @@ public struct AppleTranslationEngine: Translating {
             throw TranslationError.emptySourceText
         }
 
-        throw TranslationError.backendUnavailable("Apple Translation backend is not implemented yet")
+        let sourceLanguage = Locale.Language(identifier: segment.language.rawValue)
+        let targetLanguage = Locale.Language(identifier: target.rawValue)
+        let currentAvailability = await availability(
+            source: segment.language,
+            target: target,
+            mode: .preferOnDevice
+        )
+
+        if case .unavailable = currentAvailability {
+            throw TranslationError.unsupportedLanguagePair(source: segment.language, target: target)
+        }
+
+        guard #available(macOS 26.0, *) else {
+            throw TranslationError.backendUnavailable("Programmatic TranslationSession requires macOS 26.0 or newer")
+        }
+
+        let session = TranslationSession(installedSource: sourceLanguage, target: targetLanguage)
+
+        do {
+            try await session.prepareTranslation()
+            let response = try await session.translate(segment.sourceText)
+
+            return TranslationSegment(
+                sourceSegmentId: segment.id,
+                translatedText: response.targetText,
+                targetLanguage: target,
+                createdAt: Date()
+            )
+        } catch {
+            throw TranslationError.backendUnavailable(error.localizedDescription)
+        }
     }
 }

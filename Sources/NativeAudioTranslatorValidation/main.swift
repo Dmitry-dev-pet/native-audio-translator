@@ -370,25 +370,25 @@ func testAppleTranslationEngineStubContract() async throws {
         mode: .preferOnDevice
     )
 
-    if case .unavailable = availability {
-    } else {
-        fatalError("Validation failed: AppleTranslationEngine stub should report unavailable")
+    switch availability {
+    case .onDevice, .networkFallbackAvailable, .unavailable:
+        break
     }
 
     do {
         _ = try await engine.translate(
-            segment(text: "hello", finalizedAt: Date(timeIntervalSince1970: 1), status: .finalized),
+            segment(text: "", finalizedAt: Date(timeIntervalSince1970: 1), status: .finalized),
             target: target
         )
-        fatalError("Validation failed: AppleTranslationEngine stub should not translate without backend")
+        fatalError("Validation failed: AppleTranslationEngine should reject empty source text")
     } catch let error as TranslationError {
-        if case .backendUnavailable = error {
+        if error == .emptySourceText {
             return
         }
 
-        fatalError("Validation failed: AppleTranslationEngine stub should report backendUnavailable")
+        fatalError("Validation failed: AppleTranslationEngine should report emptySourceText")
     } catch {
-        fatalError("Validation failed: AppleTranslationEngine stub should throw TranslationError")
+        fatalError("Validation failed: AppleTranslationEngine should throw TranslationError")
     }
 }
 
