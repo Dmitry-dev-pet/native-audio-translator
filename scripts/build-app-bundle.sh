@@ -8,6 +8,8 @@ PRODUCT_NAME="NativeAudioTranslatorApp"
 CONFIGURATION="${CONFIGURATION:-debug}"
 BUILD_DIR=".build/${CONFIGURATION}"
 APP_DIR=".build/${APP_NAME}.app"
+STAGING_ROOT="$(mktemp -d)"
+STAGING_APP_DIR="${STAGING_ROOT}/${APP_NAME}.app"
 CONTENTS_DIR="${APP_DIR}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -17,7 +19,13 @@ SIGNING_IDENTITY="Native Audio Translator Local"
 
 swift build --product "${PRODUCT_NAME}" ${SWIFT_BUILD_FLAGS:-} >&2
 
-rm -rf "${APP_DIR}"
+trap 'rm -rf "${STAGING_ROOT}"' EXIT
+
+CONTENTS_DIR="${STAGING_APP_DIR}/Contents"
+MACOS_DIR="${CONTENTS_DIR}/MacOS"
+RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+
+rm -rf "${STAGING_APP_DIR}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${BUILD_DIR}/${PRODUCT_NAME}" "${MACOS_DIR}/${PRODUCT_NAME}"
@@ -101,10 +109,13 @@ if command -v codesign >/dev/null 2>&1; then
     "${SIGNING_KEYCHAIN}" \
     "${HOME}/Library/Keychains/login.keychain-db" \
     /Library/Keychains/System.keychain >&2
-  xattr -cr "${APP_DIR}"
-  find "${APP_DIR}" -exec xattr -d com.apple.FinderInfo {} + 2>/dev/null || true
-  find "${APP_DIR}" -exec xattr -d 'com.apple.fileprovider.fpfs#P' {} + 2>/dev/null || true
-  codesign --force --sign "${SIGNING_IDENTITY}" --keychain "${SIGNING_KEYCHAIN}" "${APP_DIR}" >&2
+  xattr -cr "${STAGING_APP_DIR}"
+  find "${STAGING_APP_DIR}" -exec xattr -d com.apple.FinderInfo {} + 2>/dev/null || true
+  find "${STAGING_APP_DIR}" -exec xattr -d 'com.apple.fileprovider.fpfs#P' {} + 2>/dev/null || true
+  codesign --force --sign "${SIGNING_IDENTITY}" --keychain "${SIGNING_KEYCHAIN}" "${STAGING_APP_DIR}" >&2
 fi
+
+rm -rf "${APP_DIR}"
+ditto --noextattr --noqtn "${STAGING_APP_DIR}" "${APP_DIR}"
 
 echo "${APP_DIR}"
