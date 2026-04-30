@@ -360,6 +360,38 @@ func testAppleSpeechEngineStubContract() async throws {
     }
 }
 
+func testAppleTranslationEngineStubContract() async throws {
+    let engine = AppleTranslationEngine()
+    let source = LanguageCode(rawValue: "en-US")
+    let target = LanguageCode(rawValue: "ru-RU")
+    let availability = await engine.availability(
+        source: source,
+        target: target,
+        mode: .preferOnDevice
+    )
+
+    if case .unavailable = availability {
+    } else {
+        fatalError("Validation failed: AppleTranslationEngine stub should report unavailable")
+    }
+
+    do {
+        _ = try await engine.translate(
+            segment(text: "hello", finalizedAt: Date(timeIntervalSince1970: 1), status: .finalized),
+            target: target
+        )
+        fatalError("Validation failed: AppleTranslationEngine stub should not translate without backend")
+    } catch let error as TranslationError {
+        if case .backendUnavailable = error {
+            return
+        }
+
+        fatalError("Validation failed: AppleTranslationEngine stub should report backendUnavailable")
+    } catch {
+        fatalError("Validation failed: AppleTranslationEngine stub should throw TranslationError")
+    }
+}
+
 testOverlapStripping()
 testImmediateDedupe()
 testPauseHoldFinalization()
@@ -375,5 +407,6 @@ try testAudioFrameConverterAcceptsSpeechFormat()
 testAudioFrameConverterRejectsUnsupportedFormat()
 try await testSystemAudioCaptureStubContract()
 try await testAppleSpeechEngineStubContract()
+try await testAppleTranslationEngineStubContract()
 
-print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, and speech checks passed")
+print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, and translation checks passed")
