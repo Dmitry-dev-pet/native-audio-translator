@@ -12,6 +12,8 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
     private var lastFinalizedSegment: TranscriptSegment?
     private var lastPartialSnapshot: String?
     private var lastRestartAt: Date?
+    private var lastWindowedAt: Date?
+    private var wordsSinceLastWindow = 0
     private var overlapStripper: OverlapStripper
     private var duplicateFilter: DuplicateFilter
     private var finalizationPolicy: FinalizationPolicy
@@ -51,7 +53,10 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         let current = activeSegment
         let overlappedText: String
 
-        if current == nil, let lastFinalizedSegment {
+        if let lastFinalizedSegment,
+           let continuation = continuationAfterLastFinalized(from: chunk.text, lastFinalizedSegment: lastFinalizedSegment) {
+            overlappedText = continuation
+        } else if current == nil, let lastFinalizedSegment {
             overlappedText = overlapStripper.prepareContinuationText(
                 previous: lastFinalizedSegment.sourceText,
                 incoming: chunk.text
@@ -87,6 +92,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         segment.status = .partial
         activeSegment = segment
         lastPartialSnapshot = chunk.text
+        wordsSinceLastWindow = max(wordsSinceLastWindow, wordCount(in: segment.sourceText))
 
         if let windowed = windowIfNeeded(segment, chunk: chunk) {
             return windowed
@@ -182,6 +188,26 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         return false
     }
 
+    private func continuationAfterLastFinalized(
+        from incoming: String,
+        lastFinalizedSegment: TranscriptSegment
+    ) -> String? {
+        let continuation = overlapStripper.prepareContinuationText(
+            previous: lastFinalizedSegment.sourceText,
+            incoming: incoming
+        )
+        let continuationNormalized = TextNormalization.normalized(continuation)
+        let incomingNormalized = TextNormalization.normalized(incoming)
+
+        guard continuationNormalized.isEmpty == false,
+              continuationNormalized != incomingNormalized
+        else {
+            return nil
+        }
+
+        return continuation
+    }
+
     private mutating func windowIfNeeded(
         _ segment: TranscriptSegment,
         chunk: SpeechChunk
@@ -195,6 +221,12 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             return nil
         }
 
+        if let lastWindowedAt,
+           chunk.timestamp.timeIntervalSince(lastWindowedAt) * 1_000 < Double(config.minWindowIntervalMs),
+           wordsSinceLastWindow < config.maxWordsPerSegment + config.minWordsBetweenWindows {
+            return nil
+        }
+
         let windowText = words.prefix(config.maxWordsPerSegment).joined(separator: " ")
         let tailStart = max(config.maxWordsPerSegment - config.segmentTailWords, 0)
         let tailText = words.dropFirst(tailStart).joined(separator: " ")
@@ -203,6 +235,8 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         window.sourceText = windowText
 
         let finalized = finalize(window, finalizedAt: chunk.timestamp)
+        lastWindowedAt = chunk.timestamp
+        wordsSinceLastWindow = 0
 
         if tailText.isEmpty == false, TextNormalization.normalized(tailText) != TextNormalization.normalized(windowText) {
             let next = TranscriptSegment(
@@ -213,10 +247,15 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             )
             activeSegment = next
             lastPartialSnapshot = tailText
+            wordsSinceLastWindow = wordCount(in: tailText)
             return finalized + [.segmentUpdated(next)]
         }
 
         return finalized
+    }
+
+    private func wordCount(in text: String) -> Int {
+        text.split(whereSeparator: { $0.isWhitespace }).count
     }
 
     private static func meaningfulDelta(from oldValue: String, to newValue: String) -> Bool {

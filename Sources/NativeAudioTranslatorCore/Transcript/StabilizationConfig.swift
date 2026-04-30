@@ -5,6 +5,8 @@ public struct StabilizationConfig: Equatable, Sendable {
     public var minCharsForTranslation: Int
     public var maxWordsPerSegment: Int
     public var segmentTailWords: Int
+    public var minWordsBetweenWindows: Int
+    public var minWindowIntervalMs: Int
     public var duplicateSimilarityThreshold: Double
     public var duplicateTinyLengthDelta: Int
 
@@ -15,6 +17,8 @@ public struct StabilizationConfig: Equatable, Sendable {
         minCharsForTranslation: Int = 3,
         maxWordsPerSegment: Int = 18,
         segmentTailWords: Int = 3,
+        minWordsBetweenWindows: Int = 8,
+        minWindowIntervalMs: Int = 1_200,
         duplicateSimilarityThreshold: Double = 0.92,
         duplicateTinyLengthDelta: Int = 6
     ) {
@@ -24,6 +28,8 @@ public struct StabilizationConfig: Equatable, Sendable {
         self.minCharsForTranslation = minCharsForTranslation
         self.maxWordsPerSegment = maxWordsPerSegment
         self.segmentTailWords = segmentTailWords
+        self.minWordsBetweenWindows = minWordsBetweenWindows
+        self.minWindowIntervalMs = minWindowIntervalMs
         self.duplicateSimilarityThreshold = duplicateSimilarityThreshold
         self.duplicateTinyLengthDelta = duplicateTinyLengthDelta
     }

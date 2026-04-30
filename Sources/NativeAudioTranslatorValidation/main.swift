@@ -112,7 +112,9 @@ func testPauseHoldFinalization() {
 func testLongSpeechWindowsIntoSubtitleSegments() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
         maxWordsPerSegment: 6,
-        segmentTailWords: 2
+        segmentTailWords: 2,
+        minWordsBetweenWindows: 3,
+        minWindowIntervalMs: 0
     ))
 
     let events = stabilizer.accept(.speechPartial(chunk(
@@ -121,6 +123,48 @@ func testLongSpeechWindowsIntoSubtitleSegments() {
 
     expect(finalizedText(from: events) == "one two three four five six", "long partial should finalize first subtitle window")
     expect(updatedSegment(from: events)?.sourceText == "five six seven eight nine", "long partial should carry a small tail into the next subtitle window")
+}
+
+func testSubtitleWindowingDoesNotCascadeImmediately() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        maxWordsPerSegment: 6,
+        segmentTailWords: 2,
+        minWordsBetweenWindows: 4,
+        minWindowIntervalMs: 1_200
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven eight nine",
+        timestamp: Date(timeIntervalSince1970: 1)
+    )))
+    let cascade = stabilizer.accept(.speechPartial(chunk(
+        "five six seven eight nine ten eleven twelve",
+        timestamp: Date(timeIntervalSince1970: 1.3)
+    )))
+
+    expect(finalizedText(from: cascade) == nil, "windowing should not cascade again during cooldown")
+    expect(updatedSegment(from: cascade) != nil, "cooldown should keep updating the active subtitle window")
+}
+
+func testActiveContinuationStripsLastFinalizedPrefix() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        maxWordsPerSegment: 6,
+        segmentTailWords: 2,
+        minWordsBetweenWindows: 4,
+        minWindowIntervalMs: 1_200
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven eight nine",
+        timestamp: Date(timeIntervalSince1970: 1)
+    )))
+    let continuation = stabilizer.accept(.speechPartial(chunk(
+        "one two three four five six seven eight nine ten eleven twelve",
+        timestamp: Date(timeIntervalSince1970: 1.6)
+    )))
+
+    let updated = updatedSegment(from: continuation)?.sourceText
+    expect(updated == "seven eight nine ten eleven twelve", "active continuation should strip the last finalized subtitle prefix")
 }
 
 func testInterSegmentDuplicateDrop() {
@@ -596,6 +640,8 @@ testLongRunningPartialDoesNotAccumulateSnapshots()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testLongSpeechWindowsIntoSubtitleSegments()
+testSubtitleWindowingDoesNotCascadeImmediately()
+testActiveContinuationStripsLastFinalizedPrefix()
 testInterSegmentDuplicateDrop()
 testPostFinalPartialEchoIsIgnored()
 testPostFinalPartialContinuationUsesOnlyNewTail()
