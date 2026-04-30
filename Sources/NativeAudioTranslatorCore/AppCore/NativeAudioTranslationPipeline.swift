@@ -226,7 +226,8 @@ public actor NativeAudioTranslationPipeline {
             if lastLiveTranslationText.isEmpty {
                 scheduleOverlayRender(entries: entries)
             } else {
-                RuntimeLog.append("pipeline.overlay.deferPartialUntilTranslation entries=\(entries.count)")
+                scheduleOverlayRender(entries: entries)
+                RuntimeLog.append("pipeline.overlay.renderPartialWhileTranslationPending entries=\(entries.count)")
             }
             scheduleLiveTranslation(for: segment, settings: settings)
 
@@ -382,8 +383,9 @@ public actor NativeAudioTranslationPipeline {
     }
 
     private func scheduleLiveTranslation(for segment: TranscriptSegment, settings: UserSettings) {
-        let normalizedSource = normalized(segment.sourceText)
-        guard normalizedSource.count >= 24, normalizedSource.count <= 240 else {
+        let liveSegment = liveTranslationSegment(from: segment)
+        let normalizedSource = normalized(liveSegment.sourceText)
+        guard normalizedSource.count >= 24 else {
             return
         }
 
@@ -404,7 +406,7 @@ public actor NativeAudioTranslationPipeline {
                 return
             }
 
-            await self?.translateLive(segment: segment, settings: settings, normalizedSource: normalizedSource)
+            await self?.translateLive(segment: liveSegment, settings: settings, normalizedSource: normalizedSource)
         }
     }
 
@@ -477,5 +479,37 @@ public actor NativeAudioTranslationPipeline {
             .split(whereSeparator: { $0.isWhitespace })
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func liveTranslationSegment(from segment: TranscriptSegment) -> TranscriptSegment {
+        let maxCharacters = 220
+        let source = segment.sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard source.count > maxCharacters else {
+            return segment
+        }
+
+        let words = source.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        var selected: [String] = []
+        var selectedLength = 0
+
+        for word in words.reversed() {
+            let nextLength = selectedLength + word.count + (selected.isEmpty ? 0 : 1)
+            if nextLength > maxCharacters, selected.isEmpty == false {
+                break
+            }
+
+            selected.append(word)
+            selectedLength = nextLength
+        }
+
+        let text = selected.reversed().joined(separator: " ")
+        guard text.isEmpty == false else {
+            return segment
+        }
+
+        var liveSegment = segment
+        liveSegment.sourceText = text
+        return liveSegment
     }
 }
