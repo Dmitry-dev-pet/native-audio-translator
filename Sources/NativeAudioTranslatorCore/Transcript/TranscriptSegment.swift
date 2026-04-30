@@ -1,0 +1,37 @@
+import Foundation
+
+public struct TranscriptSegment: Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var sourceText: String
+    public var startedAt: Date
+    public var finalizedAt: Date?
+    public var language: LanguageCode
+    public var status: TranscriptSegmentStatus
+
+    public init(
+        id: UUID = UUID(),
+        sourceText: String,
+        startedAt: Date,
+        finalizedAt: Date? = nil,
+        language: LanguageCode,
+        status: TranscriptSegmentStatus
+    ) {
+        self.id = id
+        self.sourceText = sourceText
+        self.startedAt = startedAt
+        self.finalizedAt = finalizedAt
+        self.language = language
+        self.status = status
+    }
+}
+
+public enum TranscriptSegmentStatus: Equatable, Sendable {
+    case listening
+    case partial
+    case stabilizing
+    case finalized
+    case translating
+    case translated
+    case expired
+    case dropped
+}

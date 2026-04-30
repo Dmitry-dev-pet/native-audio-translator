@@ -1,0 +1,46 @@
+import Foundation
+
+public struct UserSettings: Equatable, Sendable {
+    public var sourceLanguage: LanguageCode
+    public var targetLanguage: LanguageCode
+    public var processingMode: ProcessingMode
+    public var pauseThresholdMs: Int
+    public var subtitleExpiryMs: Int
+    public var maxVisibleEntries: Int
+    public var sourceMaxLines: Int
+    public var translationMaxLines: Int
+
+    public init(
+        sourceLanguage: LanguageCode,
+        targetLanguage: LanguageCode,
+        processingMode: ProcessingMode = .preferOnDevice,
+        pauseThresholdMs: Int = 700,
+        subtitleExpiryMs: Int = 6_000,
+        maxVisibleEntries: Int = 3,
+        sourceMaxLines: Int = 2,
+        translationMaxLines: Int = 3
+    ) {
+        self.sourceLanguage = sourceLanguage
+        self.targetLanguage = targetLanguage
+        self.processingMode = processingMode
+        self.pauseThresholdMs = pauseThresholdMs
+        self.subtitleExpiryMs = subtitleExpiryMs
+        self.maxVisibleEntries = maxVisibleEntries
+        self.sourceMaxLines = sourceMaxLines
+        self.translationMaxLines = translationMaxLines
+    }
+}
+
+public enum ProcessingMode: String, Equatable, Sendable {
+    case preferOnDevice
+    case allowNetworkFallback
+    case offlineOnly
+}
+
+public struct LanguageCode: RawRepresentable, Hashable, Codable, Sendable {
+    public var rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+}
