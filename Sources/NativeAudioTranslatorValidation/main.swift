@@ -78,6 +78,20 @@ func testRevisedPartialHypothesisReplacesPreviousText() {
     )
 }
 
+func testLongRunningPartialDoesNotAccumulateSnapshots() {
+    var stabilizer = TranscriptStabilizer()
+    _ = stabilizer.accept(.speechPartial(chunk("particularly in asia gets about sixty percent of its oil")))
+    _ = stabilizer.accept(.speechPartial(chunk("particularly in asia gets about sixty percent of its oil from the middle east")))
+    let events = stabilizer.accept(.speechPartial(chunk(
+        "particularly in asia gets about sixty percent of its oil from the middle east region"
+    )))
+
+    expect(
+        updatedSegment(from: events)?.sourceText == "particularly in asia gets about sixty percent of its oil from the middle east region",
+        "long-running partial snapshots should not accumulate repeated previous hypotheses"
+    )
+}
+
 func testImmediateDedupe() {
     var stabilizer = TranscriptStabilizer()
     let events = stabilizer.accept(.speechPartial(chunk("we can we can start")))
@@ -564,6 +578,7 @@ func testNativeAudioTranslationPipelinePrepare() async throws {
 testOverlapStripping()
 testGrowingPartialHypothesisReplacesPreviousText()
 testRevisedPartialHypothesisReplacesPreviousText()
+testLongRunningPartialDoesNotAccumulateSnapshots()
 testImmediateDedupe()
 testPauseHoldFinalization()
 testInterSegmentDuplicateDrop()

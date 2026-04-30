@@ -92,15 +92,15 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
         }
 
         let targetSize = hostingView.fittingSize
-        let width = min(max(targetSize.width, 320), 720)
-        let height = min(max(targetSize.height, 72), 260)
+        let width = min(max((screenFrameWidth() ?? 860) * 0.72, 560), 920)
+        let height = min(max(targetSize.height, 84), 220)
         let screenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         let origin: NSPoint
 
         if let screenFrame {
             origin = NSPoint(
                 x: screenFrame.midX - width / 2,
-                y: screenFrame.minY + 96
+                y: screenFrame.minY + 72
             )
         } else {
             origin = panel.frame.origin
@@ -110,99 +110,56 @@ private final class AppKitOverlayWindowHost: @unchecked Sendable {
         panel.setFrame(frame, display: true, animate: false)
         hostingView.frame = NSRect(origin: .zero, size: frame.size)
     }
+
+    private func screenFrameWidth() -> CGFloat? {
+        panel?.screen?.visibleFrame.width ?? NSScreen.main?.visibleFrame.width
+    }
 }
 
 private struct OverlayContentView: View {
     var entries: [OverlayEntry]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(entries) { entry in
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(color(for: entry.displayState))
-                            .frame(width: 7, height: 7)
-
-                        Text(label(for: entry.displayState))
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .textCase(.uppercase)
-                            .foregroundStyle(.white.opacity(0.72))
-
-                        Spacer(minLength: 0)
-                    }
-
-                    if entry.source.isEmpty == false {
-                        Text(entry.source)
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(entry.displayState == .partial ? 0.72 : 0.88))
-                            .lineLimit(2)
-                    }
-
-                    if let translation = entry.translation, translation.isEmpty == false {
-                        Text(translation)
-                            .font(.system(size: 18, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(3)
-                    }
+        VStack(spacing: 6) {
+            if let entry = entries.last {
+                if let translation = entry.translation, translation.isEmpty == false {
+                    Text(translation)
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .shadow(color: .black.opacity(0.9), radius: 2, x: 0, y: 1)
+                } else if entry.source.isEmpty == false {
+                    Text(entry.source)
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .shadow(color: .black.opacity(0.9), radius: 2, x: 0, y: 1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
 
-            if entries.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Ожидаю речь")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.7))
-
-                    Text("Перевод появится здесь")
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.86))
+                if entry.source.isEmpty == false, entry.translation?.isEmpty == false {
+                    Text(entry.source)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(1)
                 }
+            } else {
+                Text("Ожидаю речь")
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .multilineTextAlignment(.center)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .frame(maxWidth: 720, alignment: .leading)
-        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 28)
+        .padding(.vertical, 16)
+        .frame(maxWidth: 920, alignment: .center)
+        .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(.white.opacity(0.12), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(.white.opacity(0.08), lineWidth: 1)
         )
         .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func label(for state: OverlayDisplayState) -> String {
-        switch state {
-        case .partial:
-            return "слушаю"
-        case .stabilizing:
-            return "стабилизирую"
-        case .finalized:
-            return "перевожу"
-        case .translated:
-            return "переведено"
-        case .warning:
-            return "внимание"
-        case .expired:
-            return "истекло"
-        }
-    }
-
-    private func color(for state: OverlayDisplayState) -> Color {
-        switch state {
-        case .partial:
-            return .cyan
-        case .stabilizing:
-            return .yellow
-        case .finalized:
-            return .orange
-        case .translated:
-            return .green
-        case .warning:
-            return .red
-        case .expired:
-            return .gray
-        }
     }
 }

@@ -10,6 +10,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
 
     private var activeSegment: TranscriptSegment?
     private var lastFinalizedSegment: TranscriptSegment?
+    private var lastPartialSnapshot: String?
     private var lastRestartAt: Date?
     private var overlapStripper: OverlapStripper
     private var duplicateFilter: DuplicateFilter
@@ -55,6 +56,8 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
                 previous: lastFinalizedSegment.sourceText,
                 incoming: chunk.text
             )
+        } else if current != nil, shouldReplaceCurrentPartial(with: chunk.text) {
+            overlappedText = chunk.text.trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
             overlappedText = overlapStripper.preparePartialText(current: current?.sourceText ?? "", incoming: chunk.text)
         }
@@ -83,6 +86,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         segment.sourceText = nextText
         segment.status = .partial
         activeSegment = segment
+        lastPartialSnapshot = chunk.text
 
         return [.segmentUpdated(segment)]
     }
@@ -99,6 +103,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         )
 
         segment.sourceText = reconciled
+        lastPartialSnapshot = nil
         return finalize(segment, finalizedAt: chunk.timestamp)
     }
 
@@ -139,7 +144,38 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         finalized.finalizedAt = finalizedAt
         activeSegment = nil
         lastFinalizedSegment = finalized
+        lastPartialSnapshot = nil
         return [.segmentFinalized(finalized)]
+    }
+
+    private func shouldReplaceCurrentPartial(with incoming: String) -> Bool {
+        let incomingNormalized = TextNormalization.normalized(incoming)
+
+        guard incomingNormalized.isEmpty == false else {
+            return false
+        }
+
+        if let lastPartialSnapshot {
+            let previousNormalized = TextNormalization.normalized(lastPartialSnapshot)
+
+            if incomingNormalized.hasPrefix(previousNormalized) {
+                return true
+            }
+
+            if TextNormalization.similarity(previousNormalized, incomingNormalized) >= 0.55 {
+                return true
+            }
+        }
+
+        if let activeSegment {
+            let activeNormalized = TextNormalization.normalized(activeSegment.sourceText)
+
+            if activeNormalized.count > incomingNormalized.count * 3 {
+                return true
+            }
+        }
+
+        return false
     }
 
     private static func meaningfulDelta(from oldValue: String, to newValue: String) -> Bool {
