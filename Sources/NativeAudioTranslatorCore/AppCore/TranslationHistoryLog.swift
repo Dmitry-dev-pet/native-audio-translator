@@ -7,31 +7,48 @@ public enum TranslationHistoryLog {
         try? "".write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
     }
 
-    public static func append(
+    public static func upsert(
+        sourceSegmentId: UUID,
         source: String,
         translation: String,
         kind: String
     ) {
         let formatter = ISO8601DateFormatter()
-        let lines = [
+        let record = [
             "---",
             "createdAt=\(formatter.string(from: Date()))",
+            "segmentId=\(sourceSegmentId.uuidString)",
             "kind=\(escape(kind))",
             "source=\(escape(source))",
             "translation=\(escape(translation))"
-        ]
-        let text = lines.joined(separator: "\n") + "\n"
+        ].joined(separator: "\n") + "\n"
         let url = URL(fileURLWithPath: path)
-
-        if let data = text.data(using: .utf8), FileManager.default.fileExists(atPath: url.path) {
-            if let handle = try? FileHandle(forWritingTo: url) {
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: data)
-                try? handle.close()
+        let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        let text = records(from: existing)
+            .filter { record in
+                record.contains("\nsegmentId=\(sourceSegmentId.uuidString)\n") == false
             }
-        } else {
-            try? text.write(to: url, atomically: true, encoding: .utf8)
-        }
+            .joined() + record
+
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private static func records(from text: String) -> [String] {
+        text
+            .components(separatedBy: "\n---\n")
+            .map { block in
+                var record = block
+                if record.hasPrefix("---\n") == false {
+                    record = "---\n" + record
+                }
+                if record.hasSuffix("\n") == false {
+                    record += "\n"
+                }
+                return record
+            }
+            .filter { record in
+                record.trimmingCharacters(in: .whitespacesAndNewlines) != "---"
+            }
     }
 
     private static func escape(_ value: String) -> String {

@@ -265,7 +265,8 @@ public actor NativeAudioTranslationPipeline {
                 lastLiveTranslationSegmentId = segment.id
                 lastLiveTranslationText = cached.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
-                TranslationHistoryLog.append(
+                TranslationHistoryLog.upsert(
+                    sourceSegmentId: segment.id,
                     source: segment.sourceText,
                     translation: cached.translatedText,
                     kind: "final.cache"
@@ -287,7 +288,8 @@ public actor NativeAudioTranslationPipeline {
                 lastLiveTranslationSegmentId = segment.id
                 lastLiveTranslationText = translation.translatedText
                 LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
-                TranslationHistoryLog.append(
+                TranslationHistoryLog.upsert(
+                    sourceSegmentId: segment.id,
                     source: segment.sourceText,
                     translation: translation.translatedText,
                     kind: "final"
@@ -482,7 +484,8 @@ public actor NativeAudioTranslationPipeline {
             lastLiveTranslationSegmentId = segment.id
             lastLiveTranslationText = cached.translatedText
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
-            TranslationHistoryLog.append(
+            TranslationHistoryLog.upsert(
+                sourceSegmentId: segment.id,
                 source: segment.sourceText,
                 translation: cached.translatedText,
                 kind: "live.cache"
@@ -503,7 +506,8 @@ public actor NativeAudioTranslationPipeline {
             lastLiveTranslationSegmentId = segment.id
             lastLiveTranslationText = translation.translatedText
             LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
-            TranslationHistoryLog.append(
+            TranslationHistoryLog.upsert(
+                sourceSegmentId: segment.id,
                 source: segment.sourceText,
                 translation: translation.translatedText,
                 kind: "live"
