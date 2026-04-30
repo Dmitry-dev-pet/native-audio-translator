@@ -15,6 +15,10 @@ let package = Package(
         .executable(
             name: "NativeAudioTranslatorApp",
             targets: ["NativeAudioTranslatorApp"]
+        ),
+        .executable(
+            name: "NativeAudioTranslatorDiagnostics",
+            targets: ["NativeAudioTranslatorDiagnostics"]
         )
     ],
     targets: [
@@ -23,6 +27,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "NativeAudioTranslatorApp",
+            dependencies: ["NativeAudioTranslatorCore"]
+        ),
+        .executableTarget(
+            name: "NativeAudioTranslatorDiagnostics",
             dependencies: ["NativeAudioTranslatorCore"]
         ),
         .executableTarget(
