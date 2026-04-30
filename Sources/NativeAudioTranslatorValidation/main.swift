@@ -340,23 +340,23 @@ func testSystemAudioCaptureStubContract() async throws {
     }
 }
 
-func testAppleSpeechEngineStubContract() async throws {
-    let engine = AppleSpeechEngine()
+func testStubSpeechEngineContract() async throws {
+    let engine = StubSpeechEngine()
 
     do {
         try await engine.start(language: LanguageCode(rawValue: "en-US"), mode: .preferOnDevice)
-        fatalError("Validation failed: AppleSpeechEngine stub should not start without backend")
+        fatalError("Validation failed: StubSpeechEngine should not start without backend")
     } catch let error as SpeechRecognitionError {
         if case .backendUnavailable = error {
             var iterator = engine.events().makeAsyncIterator()
             let firstEvent = await iterator.next()
-            expect(firstEvent == nil, "AppleSpeechEngine stub should expose an empty finished event stream")
+            expect(firstEvent == nil, "StubSpeechEngine should expose an empty finished event stream")
             return
         }
 
-        fatalError("Validation failed: AppleSpeechEngine stub should report backendUnavailable")
+        fatalError("Validation failed: StubSpeechEngine should report backendUnavailable")
     } catch {
-        fatalError("Validation failed: AppleSpeechEngine stub should throw SpeechRecognitionError")
+        fatalError("Validation failed: StubSpeechEngine should throw SpeechRecognitionError")
     }
 }
 
@@ -482,7 +482,7 @@ testTranslationCacheTTLAndLimit()
 try testAudioFrameConverterAcceptsSpeechFormat()
 testAudioFrameConverterRejectsUnsupportedFormat()
 try await testSystemAudioCaptureStubContract()
-try await testAppleSpeechEngineStubContract()
+try await testStubSpeechEngineContract()
 try await testAppleTranslationEngineStubContract()
 await testOverlayWindowControllerStubState()
 await testNativeAudioTranslatorAssemblyBuildsRuntime()

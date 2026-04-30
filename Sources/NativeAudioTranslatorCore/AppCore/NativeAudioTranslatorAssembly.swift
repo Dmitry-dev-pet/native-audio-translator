@@ -35,7 +35,7 @@ public struct NativeAudioTranslatorAssembly: Sendable {
             ),
             audioCapture: SystemAudioCapture(),
             audioFrameConverter: PassthroughAudioFrameConverter(),
-            speechEngine: AppleSpeechEngine(),
+            speechEngine: StubSpeechEngine(),
             transcriptStabilizer: TranscriptStabilizer(config: stabilizationConfig),
             translationEngine: AppleTranslationEngine(),
             translationCache: TranslationCache(config: translationCacheConfig),
@@ -53,7 +53,7 @@ public struct NativeAudioTranslatorRuntime: Sendable {
     public var sessionController: SessionController
     public var audioCapture: SystemAudioCapture
     public var audioFrameConverter: PassthroughAudioFrameConverter
-    public var speechEngine: AppleSpeechEngine
+    public var speechEngine: any SpeechRecognizing
     public var transcriptStabilizer: TranscriptStabilizer
     public var translationEngine: AppleTranslationEngine
     public var translationCache: TranslationCache
@@ -68,7 +68,7 @@ public struct NativeAudioTranslatorRuntime: Sendable {
         sessionController: SessionController,
         audioCapture: SystemAudioCapture,
         audioFrameConverter: PassthroughAudioFrameConverter,
-        speechEngine: AppleSpeechEngine,
+        speechEngine: any SpeechRecognizing,
         transcriptStabilizer: TranscriptStabilizer,
         translationEngine: AppleTranslationEngine,
         translationCache: TranslationCache,
