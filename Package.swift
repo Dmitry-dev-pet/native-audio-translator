@@ -11,11 +11,19 @@ let package = Package(
         .library(
             name: "NativeAudioTranslatorCore",
             targets: ["NativeAudioTranslatorCore"]
+        ),
+        .executable(
+            name: "NativeAudioTranslatorApp",
+            targets: ["NativeAudioTranslatorApp"]
         )
     ],
     targets: [
         .target(
             name: "NativeAudioTranslatorCore"
+        ),
+        .executableTarget(
+            name: "NativeAudioTranslatorApp",
+            dependencies: ["NativeAudioTranslatorCore"]
         ),
         .executableTarget(
             name: "NativeAudioTranslatorValidation",
