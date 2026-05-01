@@ -4,11 +4,13 @@ import NativeAudioTranslatorCore
 @MainActor
 final class OCRRegionSelectionController {
     private var panel: NSPanel?
+    private var markerPanel: NSPanel?
+    private var markerView: OCRRegionMarkerView?
     private var selectionView: OCRRegionSelectionView?
     private var completion: ((VideoOCRRegion?) -> Void)?
 
     func beginSelection(completion: @escaping (VideoOCRRegion?) -> Void) {
-        cancelSelection()
+        cancelSelection(keepingMarker: true)
         self.completion = completion
 
         let frame = NSScreen.screens
@@ -45,10 +47,55 @@ final class OCRRegionSelectionController {
     }
 
     func cancelSelection() {
+        cancelSelection(keepingMarker: false)
+    }
+
+    func showMarker(for region: VideoOCRRegion) {
+        guard let rect = Self.screenRect(for: region) else {
+            RuntimeLog.append("ocrRegion.marker.unavailable \(region.sourceId)")
+            return
+        }
+
+        markerPanel?.orderOut(nil)
+
+        let view = OCRRegionMarkerView(frame: NSRect(origin: .zero, size: rect.size))
+        let panel = NSPanel(
+            contentRect: rect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.contentView = view
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.orderFrontRegardless()
+
+        markerPanel = panel
+        markerView = view
+        RuntimeLog.append("ocrRegion.marker.show \(region.sourceId) rect=\(region.normalizedRect)")
+    }
+
+    func hideMarker() {
+        markerPanel?.orderOut(nil)
+        markerPanel = nil
+        markerView = nil
+        RuntimeLog.append("ocrRegion.marker.hide")
+    }
+
+    private func cancelSelection(keepingMarker: Bool) {
         panel?.orderOut(nil)
         panel = nil
         selectionView = nil
         completion = nil
+
+        if keepingMarker == false {
+            hideMarker()
+        }
     }
 
     private func finish(_ region: VideoOCRRegion?) {
@@ -58,7 +105,84 @@ final class OCRRegionSelectionController {
 
         let completion = completion
         self.completion = nil
+        if let region {
+            showMarker(for: region)
+        }
         completion?(region)
+    }
+
+    private static func screenRect(for region: VideoOCRRegion) -> NSRect? {
+        guard let displayID = region.sourceId.split(separator: ".").last.flatMap({ UInt32($0) }),
+              let screen = NSScreen.screens.first(where: { screen in
+                  guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                      return false
+                  }
+
+                  return number.uint32Value == displayID
+              })
+        else {
+            return nil
+        }
+
+        let rect = region.normalizedRect
+        return NSRect(
+            x: screen.frame.minX + rect.minX * screen.frame.width,
+            y: screen.frame.minY + rect.minY * screen.frame.height,
+            width: rect.width * screen.frame.width,
+            height: rect.height * screen.frame.height
+        )
+    }
+}
+
+private final class OCRRegionMarkerView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.systemBlue.withAlphaComponent(0.10).setFill()
+        bounds.fill()
+
+        NSColor.systemBlue.withAlphaComponent(0.95).setStroke()
+        let border = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))
+        border.lineWidth = 2
+        border.stroke()
+
+        drawCornerMarkers()
+        drawLabel()
+    }
+
+    private func drawCornerMarkers() {
+        let length: CGFloat = 22
+        let inset: CGFloat = 4
+        let path = NSBezierPath()
+
+        path.move(to: NSPoint(x: inset, y: inset + length))
+        path.line(to: NSPoint(x: inset, y: inset))
+        path.line(to: NSPoint(x: inset + length, y: inset))
+
+        path.move(to: NSPoint(x: bounds.maxX - inset - length, y: inset))
+        path.line(to: NSPoint(x: bounds.maxX - inset, y: inset))
+        path.line(to: NSPoint(x: bounds.maxX - inset, y: inset + length))
+
+        path.move(to: NSPoint(x: inset, y: bounds.maxY - inset - length))
+        path.line(to: NSPoint(x: inset, y: bounds.maxY - inset))
+        path.line(to: NSPoint(x: inset + length, y: bounds.maxY - inset))
+
+        path.move(to: NSPoint(x: bounds.maxX - inset - length, y: bounds.maxY - inset))
+        path.line(to: NSPoint(x: bounds.maxX - inset, y: bounds.maxY - inset))
+        path.line(to: NSPoint(x: bounds.maxX - inset, y: bounds.maxY - inset - length))
+
+        NSColor.white.withAlphaComponent(0.95).setStroke()
+        path.lineWidth = 3
+        path.stroke()
+    }
+
+    private func drawLabel() {
+        let text = "OCR"
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11, weight: .bold),
+            .foregroundColor: NSColor.white,
+            .backgroundColor: NSColor.systemBlue.withAlphaComponent(0.80)
+        ]
+        NSAttributedString(string: text, attributes: attributes)
+            .draw(at: NSPoint(x: 8, y: max(bounds.height - 22, 6)))
     }
 }
 

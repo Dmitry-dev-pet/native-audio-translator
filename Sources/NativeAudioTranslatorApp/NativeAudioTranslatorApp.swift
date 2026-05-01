@@ -195,6 +195,10 @@ private final class MenuBarModel: ObservableObject {
         self.videoRuntime = videoRuntime
         self.videoPipeline = VideoOCRTranslationPipeline(runtime: videoRuntime)
 
+        if let savedOCRRegion {
+            ocrRegionSelectionController.showMarker(for: savedOCRRegion)
+        }
+
         refreshStatus()
         startCommandWatcher()
     }
@@ -338,7 +342,6 @@ private final class MenuBarModel: ObservableObject {
     func stop() {
         Task {
             Self.appendRuntimeLog("stop.begin")
-            ocrRegionSelectionController.cancelSelection()
             await pipeline.stop()
             await videoPipeline.stop()
             isRunning = false
@@ -405,6 +408,7 @@ private final class MenuBarModel: ObservableObject {
         try await videoRuntime.settingsStore.save(videoSettings)
 
         try Self.persist(region)
+        ocrRegionSelectionController.showMarker(for: region)
     }
 
     private func persistCurrentSettings() async throws {
@@ -475,6 +479,8 @@ private final class MenuBarModel: ObservableObject {
         case "select-region", "select-ocr-region":
             selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
             selectOCRRegion()
+        case "hide-region-marker":
+            ocrRegionSelectionController.hideMarker()
         case "mode-audio":
             selectedSubtitleSourceKind = SubtitleSourceKind.audioSpeech.rawValue
             saveLanguageSettings()
