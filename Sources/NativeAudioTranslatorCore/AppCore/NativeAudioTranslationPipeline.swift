@@ -20,6 +20,7 @@ public actor NativeAudioTranslationPipeline {
     private var pendingStableSubtitleEntries: [OverlayEntry]?
     private var pendingLiveTranslation: PendingLiveTranslation?
     private var pendingFinalizedSegment: TranscriptSegment?
+    private var lastSubtitleBlockCandidate: TranscriptSegment?
     private var lastStableSubtitleRenderedAt: Date?
     private var audioFrameCount = 0
     private var speechChunkCount = 0
@@ -54,6 +55,7 @@ public actor NativeAudioTranslationPipeline {
         lastStableSubtitleRenderedAt = nil
         pendingLiveTranslation = nil
         pendingFinalizedSegment = nil
+        lastSubtitleBlockCandidate = nil
         pendingFinalTranslationTask?.cancel()
         pendingFinalTranslationTask = nil
         runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
@@ -99,6 +101,7 @@ public actor NativeAudioTranslationPipeline {
         pendingStableSubtitleEntries = nil
         pendingLiveTranslation = nil
         pendingFinalizedSegment = nil
+        lastSubtitleBlockCandidate = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.sessionController.pause()
@@ -128,6 +131,7 @@ public actor NativeAudioTranslationPipeline {
         pendingStableSubtitleEntries = nil
         pendingLiveTranslation = nil
         pendingFinalizedSegment = nil
+        lastSubtitleBlockCandidate = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.overlayWindowController.hide()
@@ -293,6 +297,18 @@ public actor NativeAudioTranslationPipeline {
         pendingFinalTranslationTask = nil
 
         guard let pending = pendingFinalizedSegment else {
+            if let candidate = lastSubtitleBlockCandidate,
+               let block = subtitleBlock(first: candidate, second: segment) {
+                lastSubtitleBlockCandidate = nil
+                let bucketList = block.coveredTimeBuckets.map(String.init).joined(separator: ",")
+                RuntimeLog.append(
+                    "pipeline.subtitleBlock.mergedLate buckets=\(bucketList) chars=\(block.sourceText.count)"
+                )
+                await translateFinalizedSegment(block, settings: settings, kind: "final.block")
+                return
+            }
+
+            lastSubtitleBlockCandidate = nil
             pendingFinalizedSegment = segment
             schedulePendingFinalTranslation(settings: settings)
             return
@@ -305,6 +321,7 @@ public actor NativeAudioTranslationPipeline {
             RuntimeLog.append(
                 "pipeline.subtitleBlock.merged buckets=\(bucketList) chars=\(block.sourceText.count)"
             )
+            lastSubtitleBlockCandidate = nil
             await translateFinalizedSegment(block, settings: settings, kind: "final.block")
             return
         }
@@ -364,6 +381,7 @@ public actor NativeAudioTranslationPipeline {
             )
             await renderStableSubtitle(entries: entries, reason: "translation.cache")
             await runtime.sessionStore.append(segment: segment, translation: cached)
+            rememberSubtitleBlockCandidate(segment, kind: kind)
             return
         }
 
@@ -388,11 +406,14 @@ public actor NativeAudioTranslationPipeline {
             )
             await renderStableSubtitle(entries: entries, reason: "translation")
             await runtime.sessionStore.append(segment: segment, translation: translation)
+            rememberSubtitleBlockCandidate(segment, kind: kind)
         } catch is CancellationError {
             RuntimeLog.append("pipeline.translation.cancelled")
+            rememberSubtitleBlockCandidate(nil, kind: kind)
         } catch {
             if Task.isCancelled {
                 RuntimeLog.append("pipeline.translation.cancelled")
+                rememberSubtitleBlockCandidate(nil, kind: kind)
                 return
             }
 
@@ -403,7 +424,26 @@ public actor NativeAudioTranslationPipeline {
                 kind: .engineError,
                 message: "Translation failed: \(error.localizedDescription)"
             ))
+            rememberSubtitleBlockCandidate(nil, kind: kind)
         }
+    }
+
+    private func rememberSubtitleBlockCandidate(_ segment: TranscriptSegment?, kind: String) {
+        guard kind == "final" || kind == "final.cache" else {
+            lastSubtitleBlockCandidate = nil
+            return
+        }
+
+        guard let segment,
+              coverage(for: segment).count == 1,
+              segment.sourceText.count <= 160,
+              wordCount(in: segment.sourceText) <= 26
+        else {
+            lastSubtitleBlockCandidate = nil
+            return
+        }
+
+        lastSubtitleBlockCandidate = segment
     }
 
     private func subtitleBlock(first: TranscriptSegment, second: TranscriptSegment) -> TranscriptSegment? {
