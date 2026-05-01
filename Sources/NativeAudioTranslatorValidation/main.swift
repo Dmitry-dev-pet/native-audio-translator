@@ -202,6 +202,33 @@ func testTimeWindowStripsRewrittenAccumulatedSpeechSnapshot() {
     expect(updatedSegment(from: continuation)?.sourceText == "so this leaves us where we are now", "rewritten cumulative snapshot should cut after the previous raw snapshot tail")
 }
 
+func testActiveTimeWindowKeepsStrippingAccumulatedSpeechSnapshot() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 5_000,
+        maxWordsPerSegment: 0
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "more context and analysis why not check out aljazeera.com your views are welcome",
+        timestamp: Date(timeIntervalSince1970: 10)
+    )))
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "more context and analysis why not check out aljazeera.com your views are welcome to post them on our Facebook page",
+        timestamp: Date(timeIntervalSince1970: 15.1)
+    )))
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "more context and analysis why not check out aljazeera.com your views are welcome to post them on our Facebook page that's facebook.com",
+        timestamp: Date(timeIntervalSince1970: 16)
+    )))
+
+    let activeContinuation = stabilizer.accept(.speechPartial(chunk(
+        "more context and analysis why not check out aljazeera.com your views are welcome to post them on our Facebook page that's facebook.com/AJ inside story",
+        timestamp: Date(timeIntervalSince1970: 16.5)
+    )))
+
+    expect(updatedSegment(from: activeContinuation)?.sourceText == "that's facebook.com/AJ inside story", "active bucket should keep stripping accumulated speech snapshots")
+}
+
 func testLongSpeechWindowsIntoSubtitleSegments() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
         timeWindowMs: 0,
@@ -896,6 +923,7 @@ testPauseHoldFinalization()
 testTimeWindowFinalizesStableAudioBucket()
 testTimeWindowStripsAccumulatedSpeechSnapshot()
 testTimeWindowStripsRewrittenAccumulatedSpeechSnapshot()
+testActiveTimeWindowKeepsStrippingAccumulatedSpeechSnapshot()
 testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
 testDuplicateWindowKeepsActiveOriginalEntry()

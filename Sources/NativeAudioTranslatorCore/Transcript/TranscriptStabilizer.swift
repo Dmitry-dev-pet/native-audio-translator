@@ -56,8 +56,7 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         let current = activeSegment
         let overlappedText: String
 
-        if current == nil,
-           let continuation = continuationAfterLastFinalizedSpeechSnapshot(from: chunk.text) {
+        if let continuation = continuationAfterLastFinalizedSpeechSnapshot(from: chunk.text) {
             overlappedText = continuation
         } else if let lastFinalizedSegment,
            let continuation = continuationAfterLastFinalized(from: chunk.text, lastFinalizedSegment: lastFinalizedSegment) {
@@ -309,6 +308,10 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
     }
 
     private func continuationAfterLastFinalizedSpeechSnapshot(from incoming: String) -> String? {
+        guard config.timeWindowMs > 0 else {
+            return nil
+        }
+
         guard let lastFinalizedSpeechSnapshot else {
             return nil
         }
