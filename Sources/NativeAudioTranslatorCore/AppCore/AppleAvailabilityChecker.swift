@@ -10,11 +10,13 @@ public struct AppleAvailabilityChecker: AvailabilityChecking {
         var warnings: [AvailabilityIssue] = []
 
         let captureStatus = captureAvailability(blockingIssues: &blockingIssues)
-        let speechStatus = speechAvailability(
-            settings: settings,
-            blockingIssues: &blockingIssues,
-            warnings: &warnings
-        )
+        let speechStatus = settings.subtitleSourceKind == .audioSpeech
+            ? speechAvailability(
+                settings: settings,
+                blockingIssues: &blockingIssues,
+                warnings: &warnings
+            )
+            : .onDevice
         let translationStatus = translationAvailability(
             settings: settings,
             blockingIssues: &blockingIssues,

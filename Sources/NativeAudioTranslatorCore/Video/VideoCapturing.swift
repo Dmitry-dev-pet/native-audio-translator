@@ -1,4 +1,5 @@
 public protocol VideoCapturing: Sendable {
+    func availableSources() async throws -> [VideoSourceDescriptor]
     func start(source: VideoSourceDescriptor) async throws -> AsyncStream<VideoFrame>
     func stop() async
 }

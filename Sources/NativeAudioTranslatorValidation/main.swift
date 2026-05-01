@@ -1193,6 +1193,10 @@ func testOCRStabilizerDropsDuplicateFinalText() {
 struct StaticVideoCapture: VideoCapturing {
     var frames: [VideoFrame]
 
+    func availableSources() async throws -> [VideoSourceDescriptor] {
+        [VideoSourceDescriptor(id: "display-1", name: "Display 1")]
+    }
+
     func start(source: VideoSourceDescriptor) async throws -> AsyncStream<VideoFrame> {
         AsyncStream { continuation in
             Task {

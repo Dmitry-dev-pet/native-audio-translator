@@ -37,6 +37,18 @@ struct NativeAudioTranslatorApp: App {
                 Divider()
 
                 Picker(
+                    "Режим",
+                    selection: Binding(
+                        get: { model.selectedSubtitleSourceKind },
+                        set: { model.setSubtitleSourceKind($0) }
+                    )
+                ) {
+                    Text("Аудио").tag(SubtitleSourceKind.audioSpeech.rawValue)
+                    Text("Видео/OCR").tag(SubtitleSourceKind.videoOCR.rawValue)
+                }
+                .disabled(model.isRunning)
+
+                Picker(
                     "Речь",
                     selection: Binding(
                         get: { model.selectedSourceLanguage },
@@ -142,9 +154,12 @@ private final class MenuBarModel: ObservableObject {
     @Published var liveTranslation = ""
     @Published var selectedSourceLanguage = "en-US"
     @Published var selectedTargetLanguage = "ru-RU"
+    @Published var selectedSubtitleSourceKind = SubtitleSourceKind.audioSpeech.rawValue
 
     private let runtime: NativeAudioTranslatorRuntime
     private let pipeline: NativeAudioTranslationPipeline
+    private let videoRuntime: VideoOCRTranslationRuntime
+    private let videoPipeline: VideoOCRTranslationPipeline
     private var commandTimer: Timer?
     private var lastCommand = ""
 
@@ -159,14 +174,18 @@ private final class MenuBarModel: ObservableObject {
             speechStatus: .networkFallbackAvailable,
             translationStatus: .networkFallbackAvailable
         )
-        let runtime = NativeAudioTranslatorAssembly(
+        let assembly = NativeAudioTranslatorAssembly(
             settings: settings,
             availabilityReport: bootstrapReport,
             adapterMode: .liveApple
-        ).makeRuntime()
+        )
+        let runtime = assembly.makeRuntime()
+        let videoRuntime = assembly.makeVideoOCRRuntime()
 
         self.runtime = runtime
         self.pipeline = NativeAudioTranslationPipeline(runtime: runtime)
+        self.videoRuntime = videoRuntime
+        self.videoPipeline = VideoOCRTranslationPipeline(runtime: videoRuntime)
 
         refreshStatus()
         startCommandWatcher()
@@ -188,7 +207,8 @@ private final class MenuBarModel: ObservableObject {
                 let settings = try await runtime.settingsStore.load()
                 selectedSourceLanguage = settings.sourceLanguage.rawValue
                 selectedTargetLanguage = settings.targetLanguage.rawValue
-                let report = await runtime.availabilityChecker.report(settings: settings)
+                selectedSubtitleSourceKind = settings.subtitleSourceKind.rawValue
+                let report = await runtime.availabilityChecker.report(settings: activeSettings(from: settings))
                 Self.writeStatusLog(report)
                 status = Self.describe(report)
             } catch {
@@ -204,6 +224,15 @@ private final class MenuBarModel: ObservableObject {
         }
 
         selectedSourceLanguage = code
+        saveLanguageSettings()
+    }
+
+    func setSubtitleSourceKind(_ rawValue: String) {
+        guard selectedSubtitleSourceKind != rawValue else {
+            return
+        }
+
+        selectedSubtitleSourceKind = rawValue
         saveLanguageSettings()
     }
 
@@ -228,7 +257,11 @@ private final class MenuBarModel: ObservableObject {
         Task {
             do {
                 Self.appendRuntimeLog("prepare.begin")
-                try await pipeline.prepare()
+                if selectedSourceKind == .videoOCR {
+                    try await videoPipeline.prepare()
+                } else {
+                    try await pipeline.prepare()
+                }
                 status = "Сессия готова"
                 Self.appendRuntimeLog("prepare.done")
             } catch {
@@ -241,21 +274,14 @@ private final class MenuBarModel: ObservableObject {
     func start() {
         Task {
             do {
-                Self.appendRuntimeLog("start.begin")
-                let sources = try await runtime.audioCapture.availableSources()
-                Self.appendRuntimeLog("start.sources count=\(sources.count) ids=\(sources.map(\.id).joined(separator: ","))")
-                guard let source = sources.first else {
-                    status = "Нет доступных audio sources"
-                    Self.appendRuntimeLog("start.noSources")
-                    return
-                }
-
-                Self.appendRuntimeLog("start.selectedSource id=\(source.id) name=\(source.displayName)")
                 LiveStatusLog.clear()
-                try await pipeline.start(source: source)
-                isRunning = true
-                status = "Слушаем \(Self.languageTitle(selectedSourceLanguage, in: Self.sourceLanguageOptions)) -> \(Self.languageTitle(selectedTargetLanguage, in: Self.targetLanguageOptions))"
-                Self.appendRuntimeLog("start.done source=\(source.id)")
+                try await persistCurrentSettings()
+                switch selectedSourceKind {
+                case .videoOCR:
+                    try await startVideoOCR()
+                default:
+                    try await startAudioSpeech()
+                }
             } catch {
                 status = Self.userFacingError(prefix: "Не удалось стартовать", error: error)
                 Self.appendRuntimeLog("start.error \(error)")
@@ -267,25 +293,82 @@ private final class MenuBarModel: ObservableObject {
         Task {
             Self.appendRuntimeLog("stop.begin")
             await pipeline.stop()
+            await videoPipeline.stop()
             isRunning = false
             status = "Остановлено"
             Self.appendRuntimeLog("stop.done")
         }
     }
 
+    private func startAudioSpeech() async throws {
+        Self.appendRuntimeLog("start.audio.begin")
+        let sources = try await runtime.audioCapture.availableSources()
+        Self.appendRuntimeLog("start.audio.sources count=\(sources.count) ids=\(sources.map(\.id).joined(separator: ","))")
+        guard let source = sources.first else {
+            status = "Нет доступных audio sources"
+            Self.appendRuntimeLog("start.audio.noSources")
+            return
+        }
+
+        Self.appendRuntimeLog("start.audio.selectedSource id=\(source.id) name=\(source.displayName)")
+        try await pipeline.start(source: source)
+        isRunning = true
+        status = "Слушаем аудио \(Self.languageTitle(selectedSourceLanguage, in: Self.sourceLanguageOptions)) -> \(Self.languageTitle(selectedTargetLanguage, in: Self.targetLanguageOptions))"
+        Self.appendRuntimeLog("start.audio.done source=\(source.id)")
+    }
+
+    private func startVideoOCR() async throws {
+        Self.appendRuntimeLog("start.videoOCR.begin")
+        let sources = try await videoRuntime.videoCapture.availableSources()
+        Self.appendRuntimeLog("start.videoOCR.sources count=\(sources.count) ids=\(sources.map(\.id).joined(separator: ","))")
+        guard let source = sources.first else {
+            status = "Нет доступных video sources"
+            Self.appendRuntimeLog("start.videoOCR.noSources")
+            return
+        }
+
+        Self.appendRuntimeLog("start.videoOCR.selectedSource id=\(source.id) name=\(source.name)")
+        try await videoPipeline.start(source: source)
+        isRunning = true
+        status = "Читаем видео/OCR \(Self.languageTitle(selectedSourceLanguage, in: Self.sourceLanguageOptions)) -> \(Self.languageTitle(selectedTargetLanguage, in: Self.targetLanguageOptions))"
+        Self.appendRuntimeLog("start.videoOCR.done source=\(source.id)")
+    }
+
     private func saveLanguageSettings() {
         Task {
             do {
-                var settings = try await runtime.settingsStore.load()
-                settings.sourceLanguage = LanguageCode(rawValue: selectedSourceLanguage)
-                settings.targetLanguage = LanguageCode(rawValue: selectedTargetLanguage)
-                try await runtime.settingsStore.save(settings)
-                Self.appendRuntimeLog("settings.languages source=\(selectedSourceLanguage) target=\(selectedTargetLanguage)")
+                try await persistCurrentSettings()
+                Self.appendRuntimeLog("settings.updated source=\(selectedSourceLanguage) target=\(selectedTargetLanguage) mode=\(selectedSourceKind.rawValue)")
                 refreshStatus()
             } catch {
                 status = Self.userFacingError(prefix: "Не удалось сохранить языки", error: error)
             }
         }
+    }
+
+    private func persistCurrentSettings() async throws {
+        var settings = try await runtime.settingsStore.load()
+        settings.sourceLanguage = LanguageCode(rawValue: selectedSourceLanguage)
+        settings.targetLanguage = LanguageCode(rawValue: selectedTargetLanguage)
+        settings.subtitleSourceKind = selectedSourceKind
+        try await runtime.settingsStore.save(settings)
+
+        var videoSettings = try await videoRuntime.settingsStore.load()
+        videoSettings.sourceLanguage = settings.sourceLanguage
+        videoSettings.targetLanguage = settings.targetLanguage
+        videoSettings.processingMode = settings.processingMode
+        videoSettings.subtitleSourceKind = selectedSourceKind
+        try await videoRuntime.settingsStore.save(videoSettings)
+    }
+
+    private var selectedSourceKind: SubtitleSourceKind {
+        SubtitleSourceKind(rawValue: selectedSubtitleSourceKind) ?? .audioSpeech
+    }
+
+    private func activeSettings(from settings: UserSettings) -> UserSettings {
+        var settings = settings
+        settings.subtitleSourceKind = selectedSourceKind
+        return settings
     }
 
     private func startCommandWatcher() {
@@ -315,6 +398,20 @@ private final class MenuBarModel: ObservableObject {
             prepare()
         case "start":
             start()
+        case "start-audio":
+            selectedSubtitleSourceKind = SubtitleSourceKind.audioSpeech.rawValue
+            saveLanguageSettings()
+            start()
+        case "start-video", "start-ocr":
+            selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
+            saveLanguageSettings()
+            start()
+        case "mode-audio":
+            selectedSubtitleSourceKind = SubtitleSourceKind.audioSpeech.rawValue
+            saveLanguageSettings()
+        case "mode-video", "mode-ocr":
+            selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
+            saveLanguageSettings()
         case "stop":
             stop()
         case "status":
@@ -428,6 +525,18 @@ private final class MenuBarModel: ObservableObject {
             return "\(prefix): \(describeAudioError(error))"
         }
 
+        if let error = error as? VideoCaptureError {
+            return "\(prefix): \(describeVideoError(error))"
+        }
+
+        if let error = error as? OCRError {
+            return "\(prefix): \(describeOCRError(error))"
+        }
+
+        if let error = error as? NativeAudioTranslationPipelineError {
+            return "\(prefix): \(describePipelineError(error))"
+        }
+
         if let error = error as? TranslationError {
             return "\(prefix): \(describeTranslationError(error))"
         }
@@ -458,6 +567,33 @@ private final class MenuBarModel: ObservableObject {
             return "источник \(source.displayName) недоступен"
         case .unsupportedFormat:
             return "формат аудио пока не поддерживается"
+        }
+    }
+
+    private static func describeVideoError(_ error: VideoCaptureError) -> String {
+        switch error {
+        case let .backendUnavailable(message):
+            return "видеозахват недоступен: \(message)"
+        case let .sourceUnavailable(source):
+            return "видеоисточник \(source.name) недоступен"
+        case .frameDecodeFailed:
+            return "не удалось декодировать кадр экрана"
+        }
+    }
+
+    private static func describeOCRError(_ error: OCRError) -> String {
+        switch error {
+        case .missingImageBuffer:
+            return "в кадре нет изображения для OCR"
+        case let .backendUnavailable(message):
+            return "OCR недоступен: \(message)"
+        }
+    }
+
+    private static func describePipelineError(_ error: NativeAudioTranslationPipelineError) -> String {
+        switch error {
+        case let .unsupportedSubtitleSourceKind(kind):
+            return "этот pipeline не поддерживает режим \(kind.rawValue)"
         }
     }
 
