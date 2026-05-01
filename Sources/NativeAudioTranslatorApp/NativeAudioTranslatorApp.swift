@@ -262,26 +262,35 @@ private final class MenuBarModel: ObservableObject {
         status = "Выделите область субтитров мышкой"
         Self.appendRuntimeLog("ocrRegion.selection.begin")
 
-        ocrRegionSelectionController.beginSelection { [weak self] region in
-            guard let self else {
-                return
+        Task {
+            if isRunning {
+                await pipeline.stop()
+                await videoPipeline.stop()
+                isRunning = false
+                Self.appendRuntimeLog("ocrRegion.selection.stoppedActiveSession")
             }
 
-            Task { @MainActor in
-                guard let region else {
-                    self.status = "Выбор OCR-зоны отменён"
-                    Self.appendRuntimeLog("ocrRegion.selection.cancelled")
+            ocrRegionSelectionController.beginSelection { [weak self] region in
+                guard let self else {
                     return
                 }
 
-                do {
-                    try await self.saveOCRRegion(region)
-                    self.selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
-                    self.status = "OCR-зона выбрана: \(Self.describe(region))"
-                    Self.appendRuntimeLog("ocrRegion.selection.done \(Self.describe(region))")
-                } catch {
-                    self.status = Self.userFacingError(prefix: "Не удалось сохранить OCR-зону", error: error)
-                    Self.appendRuntimeLog("ocrRegion.selection.error \(error)")
+                Task { @MainActor in
+                    guard let region else {
+                        self.status = "Выбор OCR-зоны отменён"
+                        Self.appendRuntimeLog("ocrRegion.selection.cancelled")
+                        return
+                    }
+
+                    do {
+                        try await self.saveOCRRegion(region)
+                        self.selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
+                        self.status = "OCR-зона выбрана: \(Self.describe(region))"
+                        Self.appendRuntimeLog("ocrRegion.selection.done \(Self.describe(region))")
+                    } catch {
+                        self.status = Self.userFacingError(prefix: "Не удалось сохранить OCR-зону", error: error)
+                        Self.appendRuntimeLog("ocrRegion.selection.error \(error)")
+                    }
                 }
             }
         }
@@ -443,6 +452,7 @@ private final class MenuBarModel: ObservableObject {
 
         lastCommand = command
         Self.appendRuntimeLog("command.received \(command)")
+        try? "".write(to: url, atomically: true, encoding: .utf8)
 
         switch command {
         case "prepare":
