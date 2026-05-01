@@ -1085,6 +1085,64 @@ func testVideoAndOCRContractsCarryFrameContext() {
     expect(chunk.confidence == 0.9, "OCR text chunk should carry confidence when available")
 }
 
+func testOCRStabilizerFinalizesStableFrameText() {
+    var stabilizer = OCRStabilizer(config: OCRStabilizationConfig(
+        minStableFrames: 2,
+        finalizeStableFrames: 3,
+        timeWindowMs: 5_000
+    ))
+    let language = LanguageCode(rawValue: "en-US")
+
+    let first = stabilizer.accept(OCRTextChunk(
+        text: "hello   world",
+        timestamp: Date(timeIntervalSince1970: 10),
+        language: language,
+        sourceFrameId: "display-1"
+    ))
+    let second = stabilizer.accept(OCRTextChunk(
+        text: "hello world",
+        timestamp: Date(timeIntervalSince1970: 10.2),
+        language: language,
+        sourceFrameId: "display-1"
+    ))
+    let third = stabilizer.accept(OCRTextChunk(
+        text: "hello world",
+        timestamp: Date(timeIntervalSince1970: 10.4),
+        language: language,
+        sourceFrameId: "display-1"
+    ))
+
+    expect(first.first?.status == .partial, "first OCR frame should stay partial")
+    expect(second.first?.status == .stabilizing, "second stable OCR frame should become stabilizing")
+    expect(third.first?.status == .finalized, "third stable OCR frame should finalize")
+    expect(third.first?.sourceKind == .videoOCR, "OCR stabilizer should emit videoOCR subtitle segments")
+    expect(third.first?.sourceText == "hello world", "OCR stabilizer should normalize display whitespace")
+    expect(third.first?.timeBucket == 0, "OCR stabilizer should assign time buckets")
+}
+
+func testOCRStabilizerDropsDuplicateFinalText() {
+    var stabilizer = OCRStabilizer(config: OCRStabilizationConfig(
+        minStableFrames: 1,
+        finalizeStableFrames: 1,
+        timeWindowMs: 5_000
+    ))
+    let language = LanguageCode(rawValue: "en-US")
+
+    let finalized = stabilizer.accept(OCRTextChunk(
+        text: "same caption",
+        timestamp: Date(timeIntervalSince1970: 1),
+        language: language
+    ))
+    let duplicate = stabilizer.accept(OCRTextChunk(
+        text: "same caption",
+        timestamp: Date(timeIntervalSince1970: 2),
+        language: language
+    ))
+
+    expect(finalized.first?.status == .finalized, "first stable OCR caption should finalize")
+    expect(duplicate.isEmpty, "duplicate finalized OCR caption should be dropped")
+}
+
 testOverlapStripping()
 testGrowingPartialHypothesisReplacesPreviousText()
 testRevisedPartialHypothesisReplacesPreviousText()
@@ -1134,5 +1192,7 @@ try await testNativeAudioTranslationPipelinePrepare()
 testUserSettingsCanSelectVideoOCRMode()
 try await testAudioPipelineRejectsVideoOCRMode()
 testVideoAndOCRContractsCarryFrameContext()
+testOCRStabilizerFinalizesStableFrameText()
+testOCRStabilizerDropsDuplicateFinalText()
 
 print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, availability, permission, and pipeline checks passed")
