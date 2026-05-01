@@ -9,11 +9,11 @@ public struct VisionOCRRecognizer: OCRRecognizing {
         language: LanguageCode,
         region: VideoOCRRegion?
     ) async throws -> [OCRTextChunk] {
-        guard let pixelBuffer = frame.pixelBuffer else {
+        guard frame.pixelBuffer != nil || frame.cgImage != nil else {
             throw OCRError.missingImageBuffer
         }
 
-        let pixelBufferBox = SendablePixelBuffer(pixelBuffer)
+        let imageBox = SendableOCRImage(pixelBuffer: frame.pixelBuffer, cgImage: frame.cgImage)
 
         return try await withCheckedThrowingContinuation { continuation in
             let request = VNRecognizeTextRequest { request, error in
@@ -49,16 +49,26 @@ public struct VisionOCRRecognizer: OCRRecognizing {
                 ])
             }
 
-            request.recognitionLevel = .accurate
+            request.recognitionLevel = .fast
             request.usesLanguageCorrection = true
             request.recognitionLanguages = [language.rawValue]
             if let region, region.applies(to: frame) {
                 request.regionOfInterest = region.normalizedRect
+                RuntimeLog.append("visionOCR.region source=\(region.sourceId) rect=\(region.normalizedRect)")
+            } else {
+                RuntimeLog.append("visionOCR.region fullScreen source=\(frame.sourceId)")
             }
 
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    let handler = VNImageRequestHandler(cvPixelBuffer: pixelBufferBox.value, orientation: .up)
+                    let handler: VNImageRequestHandler
+                    if let pixelBuffer = imageBox.pixelBuffer {
+                        handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up)
+                    } else if let cgImage = imageBox.cgImage {
+                        handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up)
+                    } else {
+                        throw OCRError.missingImageBuffer
+                    }
                     try handler.perform([request])
                 } catch {
                     continuation.resume(throwing: OCRError.backendUnavailable(error.localizedDescription))
@@ -68,10 +78,12 @@ public struct VisionOCRRecognizer: OCRRecognizing {
     }
 }
 
-private final class SendablePixelBuffer: @unchecked Sendable {
-    let value: CVPixelBuffer
+private final class SendableOCRImage: @unchecked Sendable {
+    let pixelBuffer: CVPixelBuffer?
+    let cgImage: CGImage?
 
-    init(_ value: CVPixelBuffer) {
-        self.value = value
+    init(pixelBuffer: CVPixelBuffer?, cgImage: CGImage?) {
+        self.pixelBuffer = pixelBuffer
+        self.cgImage = cgImage
     }
 }

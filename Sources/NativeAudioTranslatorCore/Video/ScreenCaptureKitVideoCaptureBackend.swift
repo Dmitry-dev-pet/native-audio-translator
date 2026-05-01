@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import ScreenCaptureKit
 
 public actor ScreenCaptureKitVideoCaptureBackend: VideoCapturing {
@@ -28,28 +29,27 @@ public actor ScreenCaptureKitVideoCaptureBackend: VideoCapturing {
         let configuration = SCStreamConfiguration()
         configuration.width = max(display.width, 2)
         configuration.height = max(display.height, 2)
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 2)
-        configuration.queueDepth = 2
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        configuration.queueDepth = 1
         configuration.showsCursor = false
         configuration.capturesAudio = false
 
-        let output = ScreenCaptureKitVideoOutput(sourceId: source.id)
-        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
-        try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: output.queue)
-        try await stream.startCapture()
+        let output = ScreenCaptureKitVideoOutput(
+            sourceId: source.id,
+            filter: filter,
+            configuration: configuration,
+            width: max(display.width, 2),
+            height: max(display.height, 2)
+        )
+        output.startPolling()
 
-        RuntimeLog.append("screenCaptureKit.video.startCapture.done displayID=\(display.displayID)")
+        RuntimeLog.append("screenCaptureKit.video.polling.start displayID=\(display.displayID) intervalSeconds=1")
         self.output = output
-        self.stream = stream
         return output.frames
     }
 
     public func stop() async {
-        guard let stream else {
-            return
-        }
-
-        try? await stream.stopCapture()
+        try? await stream?.stopCapture()
         output?.finish()
         output = nil
         self.stream = nil
@@ -64,17 +64,70 @@ private final class ScreenCaptureKitVideoOutput: NSObject, SCStreamOutput, @unch
     let queue = DispatchQueue(label: "NativeAudioTranslator.ScreenCaptureKitVideoOutput")
 
     private let sourceId: String
+    private let filter: SCContentFilter
+    private let configuration: SCStreamConfiguration
+    private let width: Int
+    private let height: Int
     private let continuation: AsyncStream<VideoFrame>.Continuation
     let frames: AsyncStream<VideoFrame>
     private var sampleBufferCount = 0
+    private var pollingTimer: DispatchSourceTimer?
+    private var pollingFrameCount = 0
 
-    init(sourceId: String) {
+    init(
+        sourceId: String,
+        filter: SCContentFilter,
+        configuration: SCStreamConfiguration,
+        width: Int,
+        height: Int
+    ) {
         self.sourceId = sourceId
+        self.filter = filter
+        self.configuration = configuration
+        self.width = width
+        self.height = height
 
         var continuation: AsyncStream<VideoFrame>.Continuation?
         self.frames = AsyncStream { continuation = $0 }
         self.continuation = continuation!
         super.init()
+    }
+
+    func startPolling() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .seconds(1), leeway: .milliseconds(120))
+        timer.setEventHandler { [weak self] in
+            self?.captureDisplaySnapshot()
+        }
+        pollingTimer = timer
+        timer.resume()
+    }
+
+    private func captureDisplaySnapshot() {
+        pollingFrameCount += 1
+        RuntimeLog.append("screenCaptureKit.video.polling.frame count=\(pollingFrameCount)")
+        SCScreenshotManager.captureImage(
+            contentFilter: filter,
+            configuration: configuration
+        ) { [sourceId, width, height, continuation] image, error in
+            if let error {
+                RuntimeLog.append("screenCaptureKit.video.polling.error \(error.localizedDescription)")
+                return
+            }
+
+            guard let image else {
+                RuntimeLog.append("screenCaptureKit.video.polling.emptyImage")
+                return
+            }
+
+            continuation.yield(VideoFrame(
+                sourceId: sourceId,
+                timestamp: Date(),
+                width: image.width == 0 ? width : image.width,
+                height: image.height == 0 ? height : image.height,
+                cgImage: image
+            ))
+        }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -103,6 +156,8 @@ private final class ScreenCaptureKitVideoOutput: NSObject, SCStreamOutput, @unch
     }
 
     func finish() {
+        pollingTimer?.cancel()
+        pollingTimer = nil
         continuation.finish()
     }
 }

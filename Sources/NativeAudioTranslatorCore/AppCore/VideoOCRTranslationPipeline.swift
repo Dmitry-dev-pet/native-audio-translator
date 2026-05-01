@@ -77,6 +77,9 @@ public actor VideoOCRTranslationPipeline {
                 region: settings.videoOCRRegion
             )
             RuntimeLog.append("videoOCR.ocr.chunks count=\(chunks.count)")
+            if chunks.isEmpty {
+                RuntimeLog.append("videoOCR.ocr.empty frame=\(frameCount)")
+            }
 
             for chunk in chunks {
                 let segments = runtime.ocrStabilizer.accept(chunk)
