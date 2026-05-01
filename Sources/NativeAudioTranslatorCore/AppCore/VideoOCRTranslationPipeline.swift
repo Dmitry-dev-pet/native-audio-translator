@@ -7,6 +7,10 @@ public actor VideoOCRTranslationPipeline {
     private var frameCount = 0
     private var lastRenderedPartialText = ""
     private var lastPartialRenderedAt: Date?
+    private var liveTranslationTask: Task<Void, Never>?
+    private var pendingLiveTranslationSegment: TranscriptSegment?
+    private var lastLiveTranslationSource = ""
+    private var lastLiveTranslationAt: Date?
 
     public init(runtime: VideoOCRTranslationRuntime) {
         self.runtime = runtime
@@ -33,6 +37,11 @@ public actor VideoOCRTranslationPipeline {
         frameCount = 0
         lastRenderedPartialText = ""
         lastPartialRenderedAt = nil
+        pendingLiveTranslationSegment = nil
+        lastLiveTranslationSource = ""
+        lastLiveTranslationAt = nil
+        liveTranslationTask?.cancel()
+        liveTranslationTask = nil
         runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
         RuntimeLog.append("videoOCR.start.begin source=\(source.id)")
 
@@ -44,7 +53,10 @@ public actor VideoOCRTranslationPipeline {
 
     public func stop() async {
         videoTask?.cancel()
+        liveTranslationTask?.cancel()
         videoTask = nil
+        liveTranslationTask = nil
+        pendingLiveTranslationSegment = nil
         await runtime.videoCapture.stop()
         await runtime.overlayWindowController.hide()
         await runtime.sessionController.stop()
@@ -104,10 +116,14 @@ public actor VideoOCRTranslationPipeline {
 
         switch segment.status {
         case .finalized:
+            liveTranslationTask?.cancel()
+            liveTranslationTask = nil
+            pendingLiveTranslationSegment = nil
             let finalizedEntries = runtime.overlayPresenter.accept(.transcriptFinalized(transcript))
             await render(entries: finalizedEntries, reason: "videoOCR.finalized")
+            LiveStatusLog.write(state: .finalized, source: transcript.sourceText)
             await runtime.sessionStore.append(segment: transcript, translation: nil)
-            await translateFinalizedSegment(transcript, settings: settings)
+            await translateSegment(transcript, settings: settings, kind: "video.final")
 
         default:
             guard shouldRenderPartial(segment) else {
@@ -117,6 +133,8 @@ public actor VideoOCRTranslationPipeline {
 
             let entries = runtime.overlayPresenter.accept(.transcriptUpdated(transcript))
             await render(entries: entries, reason: "videoOCR.partial")
+            LiveStatusLog.write(state: .partial, source: transcript.sourceText)
+            scheduleLiveTranslation(for: transcript, settings: settings)
         }
     }
 
@@ -147,28 +165,93 @@ public actor VideoOCRTranslationPipeline {
         return true
     }
 
-    private func translateFinalizedSegment(_ segment: TranscriptSegment, settings: UserSettings) async {
+    private func scheduleLiveTranslation(for segment: TranscriptSegment, settings: UserSettings) {
+        let source = TextNormalization.normalized(segment.sourceText)
+        guard source.count >= 4 else {
+            return
+        }
+
+        guard source != lastLiveTranslationSource else {
+            return
+        }
+
+        if let lastLiveTranslationAt,
+           Date().timeIntervalSince(lastLiveTranslationAt) < 2.0 {
+            pendingLiveTranslationSegment = segment
+            RuntimeLog.append("videoOCR.liveTranslation.defer chars=\(segment.sourceText.count)")
+            return
+        }
+
+        pendingLiveTranslationSegment = segment
+
+        guard liveTranslationTask == nil else {
+            return
+        }
+
+        liveTranslationTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 450_000_000)
+            } catch {
+                return
+            }
+
+            await self?.flushLiveTranslation(settings: settings)
+        }
+    }
+
+    private func flushLiveTranslation(settings: UserSettings) async {
+        liveTranslationTask = nil
+
+        guard let segment = pendingLiveTranslationSegment else {
+            return
+        }
+
+        pendingLiveTranslationSegment = nil
+        lastLiveTranslationSource = TextNormalization.normalized(segment.sourceText)
+        lastLiveTranslationAt = Date()
+        await translateSegment(segment, settings: settings, kind: "video.live")
+    }
+
+    private func translateSegment(_ segment: TranscriptSegment, settings: UserSettings, kind: String) async {
         if let cached = runtime.translationCache.value(
             sourceText: segment.sourceText,
             targetLanguage: settings.targetLanguage
         ) {
-            RuntimeLog.append("videoOCR.translation.cache.hit")
+            RuntimeLog.append("videoOCR.translation.cache.hit kind=\(kind)")
             let entries = runtime.overlayPresenter.accept(.translationCompleted(cached, source: segment))
             await render(entries: entries, reason: "videoOCR.translation.cache")
+            LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
+            TranslationHistoryLog.upsert(
+                sourceSegmentId: segment.id,
+                sourceTimeBucket: segment.timeBucket,
+                coveredTimeBuckets: segment.coveredTimeBuckets,
+                source: segment.sourceText,
+                translation: cached.translatedText,
+                kind: "\(kind).cache"
+            )
             await runtime.sessionStore.append(segment: segment, translation: cached)
             return
         }
 
         do {
-            RuntimeLog.append("videoOCR.translation.begin chars=\(segment.sourceText.count)")
+            RuntimeLog.append("videoOCR.translation.begin kind=\(kind) chars=\(segment.sourceText.count)")
             let translation = try await runtime.translationEngine.translate(
                 segment,
                 target: settings.targetLanguage
             )
-            RuntimeLog.append("videoOCR.translation.done chars=\(translation.translatedText.count)")
+            RuntimeLog.append("videoOCR.translation.done kind=\(kind) chars=\(translation.translatedText.count)")
             runtime.translationCache.insert(translation, sourceText: segment.sourceText)
             let entries = runtime.overlayPresenter.accept(.translationCompleted(translation, source: segment))
             await render(entries: entries, reason: "videoOCR.translation")
+            LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
+            TranslationHistoryLog.upsert(
+                sourceSegmentId: segment.id,
+                sourceTimeBucket: segment.timeBucket,
+                coveredTimeBuckets: segment.coveredTimeBuckets,
+                source: segment.sourceText,
+                translation: translation.translatedText,
+                kind: kind
+            )
             await runtime.sessionStore.append(segment: segment, translation: translation)
         } catch is CancellationError {
             RuntimeLog.append("videoOCR.translation.cancelled")
