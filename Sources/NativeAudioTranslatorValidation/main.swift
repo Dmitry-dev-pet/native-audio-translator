@@ -229,6 +229,28 @@ func testActiveTimeWindowKeepsStrippingAccumulatedSpeechSnapshot() {
     expect(updatedSegment(from: activeContinuation)?.sourceText == "that's facebook.com/AJ inside story", "active bucket should keep stripping accumulated speech snapshots")
 }
 
+func testTimeWindowFinalizationLimitsRunawaySnapshotTail() {
+    var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
+        timeWindowMs: 5_000,
+        maxTimeWindowFinalizedChars: 80,
+        maxTimeWindowFinalizedWords: 12,
+        maxWordsPerSegment: 0
+    ))
+
+    _ = stabilizer.accept(.speechPartial(chunk(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu",
+        timestamp: Date(timeIntervalSince1970: 10)
+    )))
+
+    let finalized = stabilizer.accept(.speechPartial(chunk(
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega",
+        timestamp: Date(timeIntervalSince1970: 15.1)
+    )))
+
+    let text = finalizedText(from: finalized)
+    expect(text == "nu xi omicron pi rho sigma tau upsilon phi chi psi omega", "time-window finalization should cap runaway accumulated snapshots to the latest tail")
+}
+
 func testLongSpeechWindowsIntoSubtitleSegments() {
     var stabilizer = TranscriptStabilizer(config: StabilizationConfig(
         timeWindowMs: 0,
@@ -960,6 +982,7 @@ testTimeWindowFinalizesStableAudioBucket()
 testTimeWindowStripsAccumulatedSpeechSnapshot()
 testTimeWindowStripsRewrittenAccumulatedSpeechSnapshot()
 testActiveTimeWindowKeepsStrippingAccumulatedSpeechSnapshot()
+testTimeWindowFinalizationLimitsRunawaySnapshotTail()
 testLongSpeechWindowsIntoSubtitleSegments()
 testSubtitleWindowingDoesNotCascadeImmediately()
 testDuplicateWindowKeepsActiveOriginalEntry()

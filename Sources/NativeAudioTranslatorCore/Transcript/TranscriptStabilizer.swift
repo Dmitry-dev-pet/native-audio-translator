@@ -165,6 +165,8 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
             )
         }
 
+        candidate.sourceText = limitTimeWindowFinalizedText(candidate.sourceText)
+
         if let dropReason = finalizationPolicy.dropReason(
             for: candidate,
             lastFinalizedSegment: lastFinalizedSegment,
@@ -233,6 +235,40 @@ public struct TranscriptStabilizer: TranscriptStabilizing, Sendable {
         }
 
         return text
+    }
+
+    private func limitTimeWindowFinalizedText(_ text: String) -> String {
+        guard config.timeWindowMs > 0 else {
+            return text
+        }
+
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let maxWords = config.maxTimeWindowFinalizedWords
+        let maxChars = config.maxTimeWindowFinalizedChars
+
+        guard (maxWords > 0 && words.count > maxWords) || (maxChars > 0 && text.count > maxChars) else {
+            return text
+        }
+
+        var selected: [String] = []
+        var selectedLength = 0
+
+        for word in words.reversed() {
+            let nextLength = selectedLength + word.count + (selected.isEmpty ? 0 : 1)
+            if maxWords > 0, selected.count >= maxWords {
+                break
+            }
+
+            if maxChars > 0, nextLength > maxChars, selected.isEmpty == false {
+                break
+            }
+
+            selected.append(word)
+            selectedLength = nextLength
+        }
+
+        let limited = selected.reversed().joined(separator: " ")
+        return limited.isEmpty ? text : limited
     }
 
     private mutating func rememberFinalizedText(_ normalizedText: String) {
