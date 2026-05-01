@@ -15,9 +15,11 @@ public actor NativeAudioTranslationPipeline {
     private var liveTranslationTask: Task<Void, Never>?
     private var overlayRenderTask: Task<Void, Never>?
     private var stableSubtitleRenderTask: Task<Void, Never>?
+    private var pendingFinalTranslationTask: Task<Void, Never>?
     private var pendingOverlayEntries: [OverlayEntry]?
     private var pendingStableSubtitleEntries: [OverlayEntry]?
     private var pendingLiveTranslation: PendingLiveTranslation?
+    private var pendingFinalizedSegment: TranscriptSegment?
     private var lastStableSubtitleRenderedAt: Date?
     private var audioFrameCount = 0
     private var speechChunkCount = 0
@@ -51,6 +53,9 @@ public actor NativeAudioTranslationPipeline {
         lastLiveTranslationSegmentId = nil
         lastStableSubtitleRenderedAt = nil
         pendingLiveTranslation = nil
+        pendingFinalizedSegment = nil
+        pendingFinalTranslationTask?.cancel()
+        pendingFinalTranslationTask = nil
         runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
         TranslationHistoryLog.clear()
         RuntimeLog.append("pipeline.start.begin source=\(source.id)")
@@ -71,6 +76,13 @@ public actor NativeAudioTranslationPipeline {
     }
 
     public func pause() async {
+        pendingFinalTranslationTask?.cancel()
+        pendingFinalTranslationTask = nil
+
+        if let settings {
+            await flushPendingFinalizedSegment(settings: settings)
+        }
+
         audioTask?.cancel()
         speechTask?.cancel()
         silenceTask?.cancel()
@@ -86,12 +98,20 @@ public actor NativeAudioTranslationPipeline {
         pendingOverlayEntries = nil
         pendingStableSubtitleEntries = nil
         pendingLiveTranslation = nil
+        pendingFinalizedSegment = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.sessionController.pause()
     }
 
     public func stop() async {
+        pendingFinalTranslationTask?.cancel()
+        pendingFinalTranslationTask = nil
+
+        if let settings {
+            await flushPendingFinalizedSegment(settings: settings)
+        }
+
         audioTask?.cancel()
         speechTask?.cancel()
         silenceTask?.cancel()
@@ -107,6 +127,7 @@ public actor NativeAudioTranslationPipeline {
         pendingOverlayEntries = nil
         pendingStableSubtitleEntries = nil
         pendingLiveTranslation = nil
+        pendingFinalizedSegment = nil
         await runtime.audioCapture.stop()
         await runtime.speechEngine.stop()
         await runtime.overlayWindowController.hide()
@@ -247,7 +268,7 @@ public actor NativeAudioTranslationPipeline {
             liveTranslationTask?.cancel()
             liveTranslationTask = nil
             pendingLiveTranslation = nil
-            var entries = runtime.overlayPresenter.accept(.transcriptFinalized(segment))
+            let entries = runtime.overlayPresenter.accept(.transcriptFinalized(segment))
             LiveStatusLog.write(state: .finalized, source: segment.sourceText)
             if lastLiveTranslationText.isEmpty {
                 await renderOverlay(entries: entries, reason: "finalized")
@@ -255,65 +276,7 @@ public actor NativeAudioTranslationPipeline {
                 RuntimeLog.append("pipeline.overlay.deferFinalizedUntilTranslation entries=\(entries.count)")
             }
             await runtime.sessionStore.append(segment: segment, translation: nil)
-
-            if let cached = runtime.translationCache.value(
-                sourceText: segment.sourceText,
-                targetLanguage: settings.targetLanguage
-            ) {
-                RuntimeLog.append("pipeline.translation.cache.hit")
-                entries = runtime.overlayPresenter.accept(.translationCompleted(cached, source: segment))
-                lastLiveTranslationSegmentId = segment.id
-                lastLiveTranslationText = cached.translatedText
-                LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
-                TranslationHistoryLog.upsert(
-                    sourceSegmentId: segment.id,
-                    sourceTimeBucket: segment.timeBucket,
-                    source: segment.sourceText,
-                    translation: cached.translatedText,
-                    kind: "final.cache"
-                )
-                await renderStableSubtitle(entries: entries, reason: "translation.cache")
-                await runtime.sessionStore.append(segment: segment, translation: cached)
-                return
-            }
-
-            do {
-                RuntimeLog.append("pipeline.translation.begin")
-                let translation = try await runtime.translationEngine.translate(
-                    segment,
-                    target: settings.targetLanguage
-                )
-                RuntimeLog.append("pipeline.translation.done chars=\(translation.translatedText.count)")
-                runtime.translationCache.insert(translation, sourceText: segment.sourceText)
-                entries = runtime.overlayPresenter.accept(.translationCompleted(translation, source: segment))
-                lastLiveTranslationSegmentId = segment.id
-                lastLiveTranslationText = translation.translatedText
-                LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
-                TranslationHistoryLog.upsert(
-                    sourceSegmentId: segment.id,
-                    sourceTimeBucket: segment.timeBucket,
-                    source: segment.sourceText,
-                    translation: translation.translatedText,
-                    kind: "final"
-                )
-                await renderStableSubtitle(entries: entries, reason: "translation")
-                await runtime.sessionStore.append(segment: segment, translation: translation)
-            } catch is CancellationError {
-                RuntimeLog.append("pipeline.translation.cancelled")
-            } catch {
-                if Task.isCancelled {
-                    RuntimeLog.append("pipeline.translation.cancelled")
-                    return
-                }
-
-                RuntimeLog.append("pipeline.translation.error \(error)")
-                LiveStatusLog.write(state: .warning, source: "Translation failed: \(error.localizedDescription)")
-                await runtime.sessionStore.append(SessionEvent(
-                    timestamp: .now,
-                    kind: .engineError,
-                    message: "Translation failed: \(error.localizedDescription)"
-                ))
-            }
+            await handleFinalizedSegmentForTranslation(segment, settings: settings)
 
         case let .segmentDropped(reason):
             RuntimeLog.append("pipeline.segment.dropped reason=\(reason)")
@@ -323,6 +286,190 @@ public actor NativeAudioTranslationPipeline {
                 message: "Transcript segment dropped: \(reason)"
             ))
         }
+    }
+
+    private func handleFinalizedSegmentForTranslation(_ segment: TranscriptSegment, settings: UserSettings) async {
+        pendingFinalTranslationTask?.cancel()
+        pendingFinalTranslationTask = nil
+
+        guard let pending = pendingFinalizedSegment else {
+            pendingFinalizedSegment = segment
+            schedulePendingFinalTranslation(settings: settings)
+            return
+        }
+
+        pendingFinalizedSegment = nil
+
+        if let block = subtitleBlock(first: pending, second: segment) {
+            let bucketList = block.coveredTimeBuckets.map(String.init).joined(separator: ",")
+            RuntimeLog.append(
+                "pipeline.subtitleBlock.merged buckets=\(bucketList) chars=\(block.sourceText.count)"
+            )
+            await translateFinalizedSegment(block, settings: settings, kind: "final.block")
+            return
+        }
+
+        await translateFinalizedSegment(pending, settings: settings, kind: "final")
+        pendingFinalizedSegment = segment
+        schedulePendingFinalTranslation(settings: settings)
+    }
+
+    private func schedulePendingFinalTranslation(settings: UserSettings) {
+        guard pendingFinalTranslationTask == nil else {
+            return
+        }
+
+        pendingFinalTranslationTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 1_200_000_000)
+            } catch {
+                return
+            }
+
+            await self?.flushPendingFinalizedSegment(settings: settings)
+        }
+    }
+
+    private func flushPendingFinalizedSegment(settings: UserSettings) async {
+        pendingFinalTranslationTask = nil
+
+        guard let segment = pendingFinalizedSegment else {
+            return
+        }
+
+        pendingFinalizedSegment = nil
+        await translateFinalizedSegment(segment, settings: settings, kind: "final")
+    }
+
+    private func translateFinalizedSegment(
+        _ segment: TranscriptSegment,
+        settings: UserSettings,
+        kind: String
+    ) async {
+        if let cached = runtime.translationCache.value(
+            sourceText: segment.sourceText,
+            targetLanguage: settings.targetLanguage
+        ) {
+            RuntimeLog.append("pipeline.translation.cache.hit kind=\(kind)")
+            let entries = runtime.overlayPresenter.accept(.translationCompleted(cached, source: segment))
+            lastLiveTranslationSegmentId = segment.id
+            lastLiveTranslationText = cached.translatedText
+            LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: cached.translatedText)
+            TranslationHistoryLog.upsert(
+                sourceSegmentId: segment.id,
+                sourceTimeBucket: segment.timeBucket,
+                source: segment.sourceText,
+                translation: cached.translatedText,
+                kind: "\(kind).cache"
+            )
+            await renderStableSubtitle(entries: entries, reason: "translation.cache")
+            await runtime.sessionStore.append(segment: segment, translation: cached)
+            return
+        }
+
+        do {
+            RuntimeLog.append("pipeline.translation.begin kind=\(kind) chars=\(segment.sourceText.count)")
+            let translation = try await runtime.translationEngine.translate(
+                segment,
+                target: settings.targetLanguage
+            )
+            RuntimeLog.append("pipeline.translation.done chars=\(translation.translatedText.count)")
+            runtime.translationCache.insert(translation, sourceText: segment.sourceText)
+            let entries = runtime.overlayPresenter.accept(.translationCompleted(translation, source: segment))
+            lastLiveTranslationSegmentId = segment.id
+            lastLiveTranslationText = translation.translatedText
+            LiveStatusLog.write(state: .translated, source: segment.sourceText, translation: translation.translatedText)
+            TranslationHistoryLog.upsert(
+                sourceSegmentId: segment.id,
+                sourceTimeBucket: segment.timeBucket,
+                source: segment.sourceText,
+                translation: translation.translatedText,
+                kind: kind
+            )
+            await renderStableSubtitle(entries: entries, reason: "translation")
+            await runtime.sessionStore.append(segment: segment, translation: translation)
+        } catch is CancellationError {
+            RuntimeLog.append("pipeline.translation.cancelled")
+        } catch {
+            if Task.isCancelled {
+                RuntimeLog.append("pipeline.translation.cancelled")
+                return
+            }
+
+            RuntimeLog.append("pipeline.translation.error \(error)")
+            LiveStatusLog.write(state: .warning, source: "Translation failed: \(error.localizedDescription)")
+            await runtime.sessionStore.append(SessionEvent(
+                timestamp: .now,
+                kind: .engineError,
+                message: "Translation failed: \(error.localizedDescription)"
+            ))
+        }
+    }
+
+    private func subtitleBlock(first: TranscriptSegment, second: TranscriptSegment) -> TranscriptSegment? {
+        let firstBuckets = coverage(for: first)
+        let secondBuckets = coverage(for: second)
+
+        guard let firstLastBucket = firstBuckets.last,
+              let secondFirstBucket = secondBuckets.first,
+              secondFirstBucket == firstLastBucket + 1
+        else {
+            return nil
+        }
+
+        let secondText = trimBlockOverlap(second.sourceText, previous: first.sourceText)
+        let combinedText = [first.sourceText, secondText]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.isEmpty == false }
+            .joined(separator: " ")
+
+        guard combinedText.isEmpty == false,
+              combinedText.count <= 220,
+              wordCount(in: combinedText) <= 36
+        else {
+            return nil
+        }
+
+        var block = first
+        block.sourceText = combinedText
+        block.finalizedAt = second.finalizedAt ?? first.finalizedAt
+        block.status = .finalized
+        block.coveredTimeBuckets = Array(Set(firstBuckets + secondBuckets)).sorted()
+        return block
+    }
+
+    private func coverage(for segment: TranscriptSegment) -> [Int] {
+        if segment.coveredTimeBuckets.isEmpty == false {
+            return segment.coveredTimeBuckets
+        }
+
+        return segment.timeBucket.map { [$0] } ?? []
+    }
+
+    private func trimBlockOverlap(_ text: String, previous: String) -> String {
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let previousWords = previous.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let normalizedPrevious = previousWords.map(normalized)
+        let maxOverlap = min(words.count, previousWords.count, 12)
+
+        guard maxOverlap > 0 else {
+            return text
+        }
+
+        for overlapSize in stride(from: maxOverlap, through: 2, by: -1) {
+            let currentHead = words.prefix(overlapSize).map(normalized)
+            let previousTail = Array(normalizedPrevious.suffix(overlapSize))
+
+            if currentHead == previousTail {
+                return words.dropFirst(overlapSize).joined(separator: " ")
+            }
+        }
+
+        return text
+    }
+
+    private func wordCount(in text: String) -> Int {
+        text.split(whereSeparator: { $0.isWhitespace }).count
     }
 
     private func scheduleOverlayRender(entries: [OverlayEntry]) {

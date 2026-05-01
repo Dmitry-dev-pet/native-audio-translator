@@ -441,6 +441,7 @@ func segment(
     startedAt: Date = Date(timeIntervalSince1970: 10),
     finalizedAt: Date? = nil,
     timeBucket: Int? = nil,
+    coveredTimeBuckets: [Int] = [],
     status: TranscriptSegmentStatus,
     language: LanguageCode = LanguageCode(rawValue: "en-US")
 ) -> TranscriptSegment {
@@ -450,6 +451,7 @@ func segment(
         startedAt: startedAt,
         finalizedAt: finalizedAt,
         timeBucket: timeBucket,
+        coveredTimeBuckets: coveredTimeBuckets,
         language: language,
         status: status
     )
@@ -480,6 +482,40 @@ func testOverlayPresenterUpsertsSameTimeBucket() {
     expect(entries.count == 1, "same audio time bucket should update one overlay entry even with a new segment id")
     expect(entries.first?.source == "hello world", "time bucket upsert should keep the newest source text")
     expect(entries.first?.timeBucket == 3, "overlay entry should retain the audio time bucket")
+}
+
+func testOverlayPresenterCollapsesCoveredTimeBuckets() {
+    var presenter = OverlayPresenter()
+    let first = segment(text: "hello", timeBucket: 0, status: .finalized)
+    let second = segment(text: "world", timeBucket: 1, status: .finalized)
+    let block = segment(
+        id: first.id,
+        text: "hello world",
+        timeBucket: 0,
+        coveredTimeBuckets: [0, 1],
+        status: .finalized
+    )
+
+    _ = presenter.accept(.transcriptFinalized(first))
+    _ = presenter.accept(.transcriptFinalized(second))
+    var entries = presenter.accept(.transcriptFinalized(block))
+
+    expect(entries.count == 1, "merged subtitle block should collapse covered bucket entries")
+    expect(entries.first?.source == "hello world", "merged subtitle block should replace source text")
+    expect(entries.first?.coveredTimeBuckets == [0, 1], "overlay entry should remember covered buckets")
+
+    let translation = TranslationSegment(
+        sourceSegmentId: block.id,
+        sourceTimeBucket: block.timeBucket,
+        coveredTimeBuckets: block.coveredTimeBuckets,
+        translatedText: "привет, мир",
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        createdAt: Date(timeIntervalSince1970: 11)
+    )
+    entries = presenter.accept(.translationCompleted(translation, source: block))
+
+    expect(entries.count == 1, "merged translation should keep one overlay entry")
+    expect(entries.first?.translation == "привет, мир", "merged translation should update the collapsed block")
 }
 
 func testOverlayPresenterFinalizedExpiryAndTranslationGrace() {
@@ -938,6 +974,7 @@ testPostFinalPartialContinuationUsesOnlyNewTail()
 await testSessionControllerPrepareAndStart()
 testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterUpsertsSameTimeBucket()
+testOverlayPresenterCollapsesCoveredTimeBuckets()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
 testOverlayPresenterDoesNotCopyPreviousTranslationToNewPartial()
 testOverlayPresenterExpiryAndMaxEntries()

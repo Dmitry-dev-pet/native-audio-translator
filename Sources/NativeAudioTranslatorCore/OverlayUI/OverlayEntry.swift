@@ -5,6 +5,7 @@ public struct OverlayEntry: Equatable, Identifiable, Sendable {
     public var source: String
     public var translation: String?
     public var timeBucket: Int?
+    public var coveredTimeBuckets: [Int]
     public var displayState: OverlayDisplayState
     public var createdAt: Date
     public var updatedAt: Date
@@ -15,6 +16,7 @@ public struct OverlayEntry: Equatable, Identifiable, Sendable {
         source: String,
         translation: String? = nil,
         timeBucket: Int? = nil,
+        coveredTimeBuckets: [Int] = [],
         displayState: OverlayDisplayState,
         createdAt: Date,
         updatedAt: Date,
@@ -24,6 +26,9 @@ public struct OverlayEntry: Equatable, Identifiable, Sendable {
         self.source = source
         self.translation = translation
         self.timeBucket = timeBucket
+        self.coveredTimeBuckets = coveredTimeBuckets.isEmpty
+            ? timeBucket.map { [$0] } ?? []
+            : coveredTimeBuckets
         self.displayState = displayState
         self.createdAt = createdAt
         self.updatedAt = updatedAt

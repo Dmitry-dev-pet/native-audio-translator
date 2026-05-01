@@ -54,6 +54,12 @@ public struct OverlayPresenter: OverlayPresenting {
         state: OverlayDisplayState,
         expiresAt: Date?
     ) {
+        removeCoveredEntries(
+            coverage: coverage(for: segment),
+            keepingPrimaryBucket: segment.timeBucket,
+            keepingId: segment.id
+        )
+
         let now = segment.finalizedAt ?? segment.startedAt
         let existingIndex = indexForSegment(segment)
 
@@ -61,6 +67,7 @@ public struct OverlayPresenter: OverlayPresenting {
             var entry = entries[existingIndex]
             entry.source = segment.sourceText
             entry.timeBucket = segment.timeBucket
+            entry.coveredTimeBuckets = coverage(for: segment)
             entry.displayState = state
             entry.updatedAt = now
             entry.expiresAt = expiresAt ?? entry.expiresAt
@@ -71,6 +78,7 @@ public struct OverlayPresenter: OverlayPresenting {
                 source: segment.sourceText,
                 translation: nil,
                 timeBucket: segment.timeBucket,
+                coveredTimeBuckets: coverage(for: segment),
                 displayState: state,
                 createdAt: segment.startedAt,
                 updatedAt: now,
@@ -80,6 +88,12 @@ public struct OverlayPresenter: OverlayPresenting {
     }
 
     private mutating func upsertTranslation(_ translation: TranslationSegment, source: TranscriptSegment) {
+        removeCoveredEntries(
+            coverage: coverage(for: source, translation: translation),
+            keepingPrimaryBucket: source.timeBucket ?? translation.sourceTimeBucket,
+            keepingId: translation.sourceSegmentId
+        )
+
         let baseExpiry = source.finalizedAt?
             .addingMilliseconds(config.subtitleExpiryMs)
             .addingMilliseconds(config.translationGraceMs)
@@ -89,6 +103,7 @@ public struct OverlayPresenter: OverlayPresenting {
             var entry = entries[existingIndex]
             entry.source = source.sourceText
             entry.timeBucket = source.timeBucket ?? translation.sourceTimeBucket
+            entry.coveredTimeBuckets = coverage(for: source, translation: translation)
             entry.translation = translation.translatedText
             entry.displayState = .translated
             entry.updatedAt = translation.createdAt
@@ -100,6 +115,7 @@ public struct OverlayPresenter: OverlayPresenting {
                 source: source.sourceText,
                 translation: translation.translatedText,
                 timeBucket: source.timeBucket ?? translation.sourceTimeBucket,
+                coveredTimeBuckets: coverage(for: source, translation: translation),
                 displayState: .translated,
                 createdAt: source.startedAt,
                 updatedAt: translation.createdAt,
@@ -111,8 +127,16 @@ public struct OverlayPresenter: OverlayPresenting {
     }
 
     private func indexForSegment(_ segment: TranscriptSegment) -> Int? {
-        if let timeBucket = segment.timeBucket,
-           let index = entries.firstIndex(where: { $0.timeBucket == timeBucket }) {
+        let covered = Set(coverage(for: segment))
+
+        if covered.isEmpty == false,
+           let index = entries.firstIndex(where: { entry in
+               if let timeBucket = entry.timeBucket, covered.contains(timeBucket) {
+                   return true
+               }
+
+               return entry.coveredTimeBuckets.contains { covered.contains($0) }
+           }) {
             return index
         }
 
@@ -120,12 +144,70 @@ public struct OverlayPresenter: OverlayPresenting {
     }
 
     private func indexForTranslation(_ translation: TranslationSegment, source: TranscriptSegment) -> Int? {
-        if let timeBucket = source.timeBucket ?? translation.sourceTimeBucket,
-           let index = entries.firstIndex(where: { $0.timeBucket == timeBucket }) {
+        let covered = Set(coverage(for: source, translation: translation))
+
+        if covered.isEmpty == false,
+           let index = entries.firstIndex(where: { entry in
+               if let timeBucket = entry.timeBucket, covered.contains(timeBucket) {
+                   return true
+               }
+
+               return entry.coveredTimeBuckets.contains { covered.contains($0) }
+           }) {
             return index
         }
 
         return entries.firstIndex { $0.id == translation.sourceSegmentId }
+    }
+
+    private mutating func removeCoveredEntries(
+        coverage: [Int],
+        keepingPrimaryBucket: Int?,
+        keepingId: UUID
+    ) {
+        let covered = Set(coverage)
+
+        guard covered.count > 1 else {
+            return
+        }
+
+        entries.removeAll { entry in
+            if entry.id == keepingId {
+                return false
+            }
+
+            if let keepingPrimaryBucket,
+               entry.timeBucket == keepingPrimaryBucket {
+                return false
+            }
+
+            if let timeBucket = entry.timeBucket,
+               covered.contains(timeBucket) {
+                return true
+            }
+
+            return entry.coveredTimeBuckets.contains { covered.contains($0) }
+        }
+    }
+
+    private func coverage(for segment: TranscriptSegment) -> [Int] {
+        if segment.coveredTimeBuckets.isEmpty == false {
+            return segment.coveredTimeBuckets
+        }
+
+        return segment.timeBucket.map { [$0] } ?? []
+    }
+
+    private func coverage(for source: TranscriptSegment, translation: TranslationSegment) -> [Int] {
+        if source.coveredTimeBuckets.isEmpty == false {
+            return source.coveredTimeBuckets
+        }
+
+        if translation.coveredTimeBuckets.isEmpty == false {
+            return translation.coveredTimeBuckets
+        }
+
+        return (source.timeBucket ?? translation.sourceTimeBucket).map { [$0] } ?? []
     }
 
     private mutating func appendWarning(_ message: String) {
