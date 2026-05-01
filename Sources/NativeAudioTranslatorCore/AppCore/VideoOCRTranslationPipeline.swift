@@ -1,0 +1,184 @@
+import Foundation
+
+public actor VideoOCRTranslationPipeline {
+    private var runtime: VideoOCRTranslationRuntime
+    private var settings: UserSettings?
+    private var videoTask: Task<Void, Never>?
+    private var frameCount = 0
+
+    public init(runtime: VideoOCRTranslationRuntime) {
+        self.runtime = runtime
+    }
+
+    public func prepare() async throws {
+        settings = try await runtime.settingsStore.load()
+        await runtime.sessionController.prepare()
+    }
+
+    public func start(source: VideoSourceDescriptor) async throws {
+        let settings = try await runtime.settingsStore.load()
+        guard settings.subtitleSourceKind == .videoOCR else {
+            RuntimeLog.append("videoOCR.start.unsupportedMode mode=\(settings.subtitleSourceKind.rawValue)")
+            throw NativeAudioTranslationPipelineError.unsupportedSubtitleSourceKind(settings.subtitleSourceKind)
+        }
+
+        self.settings = settings
+        if videoTask != nil {
+            RuntimeLog.append("videoOCR.start.replacingExistingSession")
+            await stop()
+        }
+
+        frameCount = 0
+        runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
+        RuntimeLog.append("videoOCR.start.begin source=\(source.id)")
+
+        let frames = try await runtime.videoCapture.start(source: source)
+        await runtime.sessionController.start()
+        startVideoPump(frames: frames, settings: settings)
+        RuntimeLog.append("videoOCR.start.done")
+    }
+
+    public func stop() async {
+        videoTask?.cancel()
+        videoTask = nil
+        await runtime.videoCapture.stop()
+        await runtime.overlayWindowController.hide()
+        await runtime.sessionController.stop()
+        RuntimeLog.append("videoOCR.stop.done")
+    }
+
+    private func startVideoPump(frames: AsyncStream<VideoFrame>, settings: UserSettings) {
+        videoTask = Task { [weak self] in
+            RuntimeLog.append("videoOCR.videoPump.started")
+            for await frame in frames {
+                await self?.handleFrame(frame, settings: settings)
+            }
+            RuntimeLog.append("videoOCR.videoPump.finished")
+        }
+    }
+
+    private func handleFrame(_ frame: VideoFrame, settings: UserSettings) async {
+        frameCount += 1
+
+        if frameCount <= 5 || frameCount % 30 == 0 {
+            RuntimeLog.append(
+                "videoOCR.frame count=\(frameCount) source=\(frame.sourceId) size=\(frame.width)x\(frame.height)"
+            )
+        }
+
+        do {
+            let chunks = try await runtime.ocrEngine.recognize(frame, language: settings.sourceLanguage)
+            RuntimeLog.append("videoOCR.ocr.chunks count=\(chunks.count)")
+
+            for chunk in chunks {
+                let segments = runtime.ocrStabilizer.accept(chunk)
+                for segment in segments {
+                    await handleSubtitleSegment(segment, settings: settings)
+                }
+            }
+        } catch is CancellationError {
+            RuntimeLog.append("videoOCR.ocr.cancelled")
+        } catch {
+            RuntimeLog.append("videoOCR.ocr.error \(error)")
+            await runtime.sessionStore.append(SessionEvent(
+                timestamp: .now,
+                kind: .engineError,
+                message: "OCR failed: \(error.localizedDescription)"
+            ))
+        }
+    }
+
+    private func handleSubtitleSegment(_ segment: SubtitleSegment, settings: UserSettings) async {
+        let transcript = TranscriptSegment(subtitle: segment)
+
+        switch segment.status {
+        case .finalized:
+            let finalizedEntries = runtime.overlayPresenter.accept(.transcriptFinalized(transcript))
+            await render(entries: finalizedEntries, reason: "videoOCR.finalized")
+            await runtime.sessionStore.append(segment: transcript, translation: nil)
+            await translateFinalizedSegment(transcript, settings: settings)
+
+        default:
+            let entries = runtime.overlayPresenter.accept(.transcriptUpdated(transcript))
+            await render(entries: entries, reason: "videoOCR.partial")
+        }
+    }
+
+    private func translateFinalizedSegment(_ segment: TranscriptSegment, settings: UserSettings) async {
+        if let cached = runtime.translationCache.value(
+            sourceText: segment.sourceText,
+            targetLanguage: settings.targetLanguage
+        ) {
+            RuntimeLog.append("videoOCR.translation.cache.hit")
+            let entries = runtime.overlayPresenter.accept(.translationCompleted(cached, source: segment))
+            await render(entries: entries, reason: "videoOCR.translation.cache")
+            await runtime.sessionStore.append(segment: segment, translation: cached)
+            return
+        }
+
+        do {
+            RuntimeLog.append("videoOCR.translation.begin chars=\(segment.sourceText.count)")
+            let translation = try await runtime.translationEngine.translate(
+                segment,
+                target: settings.targetLanguage
+            )
+            RuntimeLog.append("videoOCR.translation.done chars=\(translation.translatedText.count)")
+            runtime.translationCache.insert(translation, sourceText: segment.sourceText)
+            let entries = runtime.overlayPresenter.accept(.translationCompleted(translation, source: segment))
+            await render(entries: entries, reason: "videoOCR.translation")
+            await runtime.sessionStore.append(segment: segment, translation: translation)
+        } catch is CancellationError {
+            RuntimeLog.append("videoOCR.translation.cancelled")
+        } catch {
+            RuntimeLog.append("videoOCR.translation.error \(error)")
+            await runtime.sessionStore.append(SessionEvent(
+                timestamp: .now,
+                kind: .engineError,
+                message: "Video OCR translation failed: \(error.localizedDescription)"
+            ))
+        }
+    }
+
+    private func render(entries: [OverlayEntry], reason: String) async {
+        await runtime.overlayWindowController.render(entries: entries)
+        await runtime.overlayWindowController.show()
+        RuntimeLog.append("videoOCR.overlay.render reason=\(reason) entries=\(entries.count)")
+    }
+}
+
+public struct VideoOCRTranslationRuntime: Sendable {
+    public var sessionController: SessionController
+    public var videoCapture: any VideoCapturing
+    public var ocrEngine: any OCRRecognizing
+    public var ocrStabilizer: OCRStabilizer
+    public var translationEngine: any Translating
+    public var translationCache: TranslationCache
+    public var overlayPresenter: OverlayPresenter
+    public var overlayWindowController: any OverlayWindowControlling
+    public var settingsStore: InMemorySettingsStore
+    public var sessionStore: InMemorySessionStore
+
+    public init(
+        sessionController: SessionController,
+        videoCapture: any VideoCapturing,
+        ocrEngine: any OCRRecognizing,
+        ocrStabilizer: OCRStabilizer = OCRStabilizer(),
+        translationEngine: any Translating,
+        translationCache: TranslationCache = TranslationCache(),
+        overlayPresenter: OverlayPresenter = OverlayPresenter(),
+        overlayWindowController: any OverlayWindowControlling,
+        settingsStore: InMemorySettingsStore,
+        sessionStore: InMemorySessionStore
+    ) {
+        self.sessionController = sessionController
+        self.videoCapture = videoCapture
+        self.ocrEngine = ocrEngine
+        self.ocrStabilizer = ocrStabilizer
+        self.translationEngine = translationEngine
+        self.translationCache = translationCache
+        self.overlayPresenter = overlayPresenter
+        self.overlayWindowController = overlayWindowController
+        self.settingsStore = settingsStore
+        self.sessionStore = sessionStore
+    }
+}

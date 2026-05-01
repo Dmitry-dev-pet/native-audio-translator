@@ -1143,6 +1143,154 @@ func testOCRStabilizerDropsDuplicateFinalText() {
     expect(duplicate.isEmpty, "duplicate finalized OCR caption should be dropped")
 }
 
+struct StaticVideoCapture: VideoCapturing {
+    var frames: [VideoFrame]
+
+    func start(source: VideoSourceDescriptor) async throws -> AsyncStream<VideoFrame> {
+        AsyncStream { continuation in
+            Task {
+                for frame in frames {
+                    continuation.yield(frame)
+                }
+                continuation.finish()
+            }
+        }
+    }
+
+    func stop() async {}
+}
+
+struct StaticOCRRecognizer: OCRRecognizing {
+    var text: String
+
+    func recognize(_ frame: VideoFrame, language: LanguageCode) async throws -> [OCRTextChunk] {
+        [
+            OCRTextChunk(
+                text: text,
+                timestamp: frame.timestamp,
+                language: language,
+                sourceFrameId: frame.sourceId
+            )
+        ]
+    }
+}
+
+struct EchoTranslationEngine: Translating {
+    func availability(
+        source: LanguageCode,
+        target: LanguageCode,
+        mode: ProcessingMode
+    ) async -> TranslationAvailability {
+        .onDevice
+    }
+
+    func translate(
+        _ segment: TranscriptSegment,
+        target: LanguageCode
+    ) async throws -> TranslationSegment {
+        TranslationSegment(
+            sourceSegmentId: segment.id,
+            sourceTimeBucket: segment.timeBucket,
+            coveredTimeBuckets: segment.coveredTimeBuckets,
+            translatedText: "ru: \(segment.sourceText)",
+            targetLanguage: target,
+            createdAt: segment.finalizedAt ?? segment.startedAt
+        )
+    }
+}
+
+func testVideoOCRTranslationPipelineRendersTranslatedStableCaption() async throws {
+    let sourceLanguage = LanguageCode(rawValue: "en-US")
+    let targetLanguage = LanguageCode(rawValue: "ru-RU")
+    let settings = UserSettings(
+        sourceLanguage: sourceLanguage,
+        targetLanguage: targetLanguage,
+        subtitleSourceKind: .videoOCR
+    )
+    let settingsStore = InMemorySettingsStore(settings: settings)
+    let sessionStore = InMemorySessionStore()
+    let overlayWindowController = OverlayWindowController()
+    let frameSource = VideoSourceDescriptor(id: "display-1", name: "Display 1")
+    let frames = [
+        VideoFrame(sourceId: frameSource.id, timestamp: Date(timeIntervalSince1970: 1.0), width: 1920, height: 1080),
+        VideoFrame(sourceId: frameSource.id, timestamp: Date(timeIntervalSince1970: 1.1), width: 1920, height: 1080),
+        VideoFrame(sourceId: frameSource.id, timestamp: Date(timeIntervalSince1970: 1.2), width: 1920, height: 1080)
+    ]
+    let availability = AvailabilityReport(
+        captureStatus: .available,
+        speechStatus: .onDevice,
+        translationStatus: .onDevice
+    )
+    let runtime = VideoOCRTranslationRuntime(
+        sessionController: SessionController(
+            settingsStore: settingsStore,
+            availabilityChecker: StaticAvailabilityChecker(availabilityReport: availability),
+            eventLogger: sessionStore
+        ),
+        videoCapture: StaticVideoCapture(frames: frames),
+        ocrEngine: StaticOCRRecognizer(text: "hello from video"),
+        ocrStabilizer: OCRStabilizer(config: OCRStabilizationConfig(
+            minStableFrames: 2,
+            finalizeStableFrames: 3
+        )),
+        translationEngine: EchoTranslationEngine(),
+        overlayWindowController: overlayWindowController,
+        settingsStore: settingsStore,
+        sessionStore: sessionStore
+    )
+    let pipeline = VideoOCRTranslationPipeline(runtime: runtime)
+
+    try await pipeline.prepare()
+    try await pipeline.start(source: frameSource)
+    try await Task.sleep(nanoseconds: 100_000_000)
+
+    let overlayState = await overlayWindowController.state
+    expect(overlayState.isVisible, "video OCR pipeline should show the overlay")
+    expect(overlayState.entries.last?.source == "hello from video", "video OCR pipeline should render stabilized OCR source text")
+    expect(overlayState.entries.last?.translation == "ru: hello from video", "video OCR pipeline should render translated OCR text")
+
+    let storedSegments = await sessionStore.segments
+    expect(storedSegments.last?.0.sourceText == "hello from video", "video OCR pipeline should persist OCR transcript segment")
+    expect(storedSegments.last?.1?.translatedText == "ru: hello from video", "video OCR pipeline should persist OCR translation")
+
+    await pipeline.stop()
+}
+
+func testVideoOCRTranslationPipelineRejectsAudioMode() async throws {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        subtitleSourceKind: .audioSpeech
+    )
+    let settingsStore = InMemorySettingsStore(settings: settings)
+    let sessionStore = InMemorySessionStore()
+    let runtime = VideoOCRTranslationRuntime(
+        sessionController: SessionController(
+            settingsStore: settingsStore,
+            availabilityChecker: StaticAvailabilityChecker(availabilityReport: AvailabilityReport(
+                captureStatus: .available,
+                speechStatus: .onDevice,
+                translationStatus: .onDevice
+            )),
+            eventLogger: sessionStore
+        ),
+        videoCapture: StaticVideoCapture(frames: []),
+        ocrEngine: StaticOCRRecognizer(text: ""),
+        translationEngine: EchoTranslationEngine(),
+        overlayWindowController: OverlayWindowController(),
+        settingsStore: settingsStore,
+        sessionStore: sessionStore
+    )
+    let pipeline = VideoOCRTranslationPipeline(runtime: runtime)
+
+    do {
+        try await pipeline.start(source: VideoSourceDescriptor(id: "display-1", name: "Display 1"))
+        fatalError("Validation failed: video OCR pipeline should reject audio speech mode")
+    } catch let error as NativeAudioTranslationPipelineError {
+        expect(error == .unsupportedSubtitleSourceKind(.audioSpeech), "video OCR pipeline should report unsupported audio mode")
+    }
+}
+
 testOverlapStripping()
 testGrowingPartialHypothesisReplacesPreviousText()
 testRevisedPartialHypothesisReplacesPreviousText()
@@ -1194,5 +1342,7 @@ try await testAudioPipelineRejectsVideoOCRMode()
 testVideoAndOCRContractsCarryFrameContext()
 testOCRStabilizerFinalizesStableFrameText()
 testOCRStabilizerDropsDuplicateFinalText()
+try await testVideoOCRTranslationPipelineRendersTranslatedStableCaption()
+try await testVideoOCRTranslationPipelineRejectsAudioMode()
 
 print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, availability, permission, and pipeline checks passed")
