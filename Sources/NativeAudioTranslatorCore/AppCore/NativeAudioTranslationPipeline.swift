@@ -375,6 +375,7 @@ public actor NativeAudioTranslationPipeline {
             TranslationHistoryLog.upsert(
                 sourceSegmentId: segment.id,
                 sourceTimeBucket: segment.timeBucket,
+                coveredTimeBuckets: coverage(for: segment),
                 source: segment.sourceText,
                 translation: cached.translatedText,
                 kind: "\(kind).cache"
@@ -400,6 +401,7 @@ public actor NativeAudioTranslationPipeline {
             TranslationHistoryLog.upsert(
                 sourceSegmentId: segment.id,
                 sourceTimeBucket: segment.timeBucket,
+                coveredTimeBuckets: coverage(for: segment),
                 source: segment.sourceText,
                 translation: translation.translatedText,
                 kind: kind
@@ -676,6 +678,7 @@ public actor NativeAudioTranslationPipeline {
             TranslationHistoryLog.upsert(
                 sourceSegmentId: segment.id,
                 sourceTimeBucket: segment.timeBucket,
+                coveredTimeBuckets: coverage(for: segment),
                 source: segment.sourceText,
                 translation: cached.translatedText,
                 kind: "live.cache"
@@ -699,6 +702,7 @@ public actor NativeAudioTranslationPipeline {
             TranslationHistoryLog.upsert(
                 sourceSegmentId: segment.id,
                 sourceTimeBucket: segment.timeBucket,
+                coveredTimeBuckets: coverage(for: segment),
                 source: segment.sourceText,
                 translation: translation.translatedText,
                 kind: "live"
