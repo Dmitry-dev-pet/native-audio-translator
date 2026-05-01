@@ -1030,6 +1030,61 @@ func testNativeAudioTranslationPipelinePrepare() async throws {
     expect(state == .ready, "pipeline prepare should prepare session controller")
 }
 
+func testUserSettingsCanSelectVideoOCRMode() {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        subtitleSourceKind: .videoOCR
+    )
+
+    expect(settings.subtitleSourceKind == .videoOCR, "settings should support a dedicated video OCR subtitle mode")
+}
+
+func testAudioPipelineRejectsVideoOCRMode() async throws {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        subtitleSourceKind: .videoOCR
+    )
+    let runtime = NativeAudioTranslatorAssembly(
+        settings: settings,
+        availabilityReport: AvailabilityReport(
+            captureStatus: .available,
+            speechStatus: .onDevice,
+            translationStatus: .onDevice
+        )
+    ).makeRuntime()
+    let pipeline = NativeAudioTranslationPipeline(runtime: runtime)
+
+    do {
+        try await pipeline.start(source: SystemAudioCapture.defaultSource)
+        fatalError("Validation failed: audio pipeline should reject video OCR mode")
+    } catch let error as NativeAudioTranslationPipelineError {
+        expect(error == .unsupportedSubtitleSourceKind(.videoOCR), "audio pipeline should report unsupported video OCR mode")
+    }
+}
+
+func testVideoAndOCRContractsCarryFrameContext() {
+    let frame = VideoFrame(
+        sourceId: "display-1",
+        timestamp: Date(timeIntervalSince1970: 10),
+        width: 1920,
+        height: 1080
+    )
+    let chunk = OCRTextChunk(
+        text: "hello",
+        timestamp: frame.timestamp,
+        language: LanguageCode(rawValue: "en-US"),
+        sourceFrameId: frame.sourceId,
+        confidence: 0.9
+    )
+
+    expect(frame.sourceId == "display-1", "video frame should retain source identity")
+    expect(frame.width == 1920 && frame.height == 1080, "video frame should retain dimensions")
+    expect(chunk.sourceFrameId == frame.sourceId, "OCR text chunk should retain frame source identity")
+    expect(chunk.confidence == 0.9, "OCR text chunk should carry confidence when available")
+}
+
 testOverlapStripping()
 testGrowingPartialHypothesisReplacesPreviousText()
 testRevisedPartialHypothesisReplacesPreviousText()
@@ -1076,5 +1131,8 @@ testNativeAudioTranslatorAssemblyBuildsLiveRuntime()
 await testAppleAvailabilityCheckerReportsWithoutPrompting()
 await testStaticPermissionManager()
 try await testNativeAudioTranslationPipelinePrepare()
+testUserSettingsCanSelectVideoOCRMode()
+try await testAudioPipelineRejectsVideoOCRMode()
+testVideoAndOCRContractsCarryFrameContext()
 
 print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, availability, permission, and pipeline checks passed")

@@ -3,6 +3,7 @@ import Foundation
 public struct UserSettings: Equatable, Sendable {
     public var sourceLanguage: LanguageCode
     public var targetLanguage: LanguageCode
+    public var subtitleSourceKind: SubtitleSourceKind
     public var processingMode: ProcessingMode
     public var pauseThresholdMs: Int
     public var subtitleExpiryMs: Int
@@ -13,6 +14,7 @@ public struct UserSettings: Equatable, Sendable {
     public init(
         sourceLanguage: LanguageCode,
         targetLanguage: LanguageCode,
+        subtitleSourceKind: SubtitleSourceKind = .audioSpeech,
         processingMode: ProcessingMode = .preferOnDevice,
         pauseThresholdMs: Int = 700,
         subtitleExpiryMs: Int = 6_000,
@@ -22,6 +24,7 @@ public struct UserSettings: Equatable, Sendable {
     ) {
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
+        self.subtitleSourceKind = subtitleSourceKind
         self.processingMode = processingMode
         self.pauseThresholdMs = pauseThresholdMs
         self.subtitleExpiryMs = subtitleExpiryMs

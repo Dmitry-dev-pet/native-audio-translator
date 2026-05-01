@@ -41,6 +41,11 @@ public actor NativeAudioTranslationPipeline {
 
     public func start(source: AudioSourceDescriptor) async throws {
         let settings = try await runtime.settingsStore.load()
+        guard settings.subtitleSourceKind == .audioSpeech else {
+            RuntimeLog.append("pipeline.start.unsupportedMode mode=\(settings.subtitleSourceKind.rawValue)")
+            throw NativeAudioTranslationPipelineError.unsupportedSubtitleSourceKind(settings.subtitleSourceKind)
+        }
+
         self.settings = settings
         if audioTask != nil || speechTask != nil {
             RuntimeLog.append("pipeline.start.replacingExistingSession")
