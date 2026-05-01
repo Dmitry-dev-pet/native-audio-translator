@@ -169,10 +169,13 @@ private final class MenuBarModel: ObservableObject {
     private var lastCommand = ""
 
     init() {
+        let savedOCRRegion = Self.loadSavedOCRRegion()
         let settings = UserSettings(
             sourceLanguage: LanguageCode(rawValue: "en-US"),
             targetLanguage: LanguageCode(rawValue: "ru-RU"),
-            processingMode: .preferOnDevice
+            subtitleSourceKind: savedOCRRegion == nil ? .audioSpeech : .videoOCR,
+            processingMode: .preferOnDevice,
+            videoOCRRegion: savedOCRRegion
         )
         let bootstrapReport = AvailabilityReport(
             captureStatus: .permissionRequired,
@@ -400,6 +403,8 @@ private final class MenuBarModel: ObservableObject {
         videoSettings.videoOCRRegion = region
         videoSettings.subtitleSourceKind = .videoOCR
         try await videoRuntime.settingsStore.save(videoSettings)
+
+        try Self.persist(region)
     }
 
     private func persistCurrentSettings() async throws {
@@ -564,6 +569,47 @@ private final class MenuBarModel: ObservableObject {
     private static func describe(_ region: VideoOCRRegion) -> String {
         let rect = region.normalizedRect
         return "\(region.sourceId) x=\(Int(rect.minX * 100))% y=\(Int(rect.minY * 100))% w=\(Int(rect.width * 100))% h=\(Int(rect.height * 100))%"
+    }
+
+    private static var persistedOCRRegionURL: URL {
+        URL(fileURLWithPath: "/tmp/native-audio-translator-ocr-region.txt")
+    }
+
+    private static func persist(_ region: VideoOCRRegion) throws {
+        let rect = region.normalizedRect
+        let text = [
+            region.sourceId,
+            "\(rect.origin.x)",
+            "\(rect.origin.y)",
+            "\(rect.width)",
+            "\(rect.height)"
+        ].joined(separator: "\n") + "\n"
+
+        try text.write(to: persistedOCRRegionURL, atomically: true, encoding: .utf8)
+    }
+
+    private static func loadSavedOCRRegion() -> VideoOCRRegion? {
+        guard let text = try? String(contentsOf: persistedOCRRegionURL, encoding: .utf8) else {
+            return nil
+        }
+
+        let lines = text
+            .split(separator: "\n")
+            .map(String.init)
+
+        guard lines.count >= 5,
+              let x = Double(lines[1]),
+              let y = Double(lines[2]),
+              let width = Double(lines[3]),
+              let height = Double(lines[4])
+        else {
+            return nil
+        }
+
+        return VideoOCRRegion(
+            sourceId: lines[0],
+            normalizedRect: CGRect(x: x, y: y, width: width, height: height)
+        )
     }
 
     private static func localizedIssue(_ issue: AvailabilityIssue) -> String {
