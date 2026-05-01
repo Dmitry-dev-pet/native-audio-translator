@@ -96,6 +96,14 @@ struct NativeAudioTranslatorApp: App {
                     model.selectOCRRegion()
                 }
 
+                Toggle(
+                    "Показывать рамку OCR-зоны",
+                    isOn: Binding(
+                        get: { model.isOCRRegionMarkerVisible },
+                        set: { model.setOCRRegionMarkerVisible($0) }
+                    )
+                )
+
                 Divider()
 
                 Button("Подготовить") {
@@ -159,6 +167,7 @@ private final class MenuBarModel: ObservableObject {
     @Published var selectedSourceLanguage = "en-US"
     @Published var selectedTargetLanguage = "ru-RU"
     @Published var selectedSubtitleSourceKind = SubtitleSourceKind.audioSpeech.rawValue
+    @Published var isOCRRegionMarkerVisible = true
 
     private let runtime: NativeAudioTranslatorRuntime
     private let pipeline: NativeAudioTranslationPipeline
@@ -170,6 +179,7 @@ private final class MenuBarModel: ObservableObject {
 
     init() {
         let savedOCRRegion = Self.loadSavedOCRRegion()
+        let savedMarkerVisibility = Self.loadOCRRegionMarkerVisibility()
         let settings = UserSettings(
             sourceLanguage: LanguageCode(rawValue: "en-US"),
             targetLanguage: LanguageCode(rawValue: "ru-RU"),
@@ -194,8 +204,9 @@ private final class MenuBarModel: ObservableObject {
         self.pipeline = NativeAudioTranslationPipeline(runtime: runtime)
         self.videoRuntime = videoRuntime
         self.videoPipeline = VideoOCRTranslationPipeline(runtime: videoRuntime)
+        self.isOCRRegionMarkerVisible = savedMarkerVisibility
 
-        if let savedOCRRegion {
+        if let savedOCRRegion, savedMarkerVisibility {
             ocrRegionSelectionController.showMarker(for: savedOCRRegion)
         }
 
@@ -300,6 +311,28 @@ private final class MenuBarModel: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    func setOCRRegionMarkerVisible(_ isVisible: Bool) {
+        isOCRRegionMarkerVisible = isVisible
+        Self.persistOCRRegionMarkerVisibility(isVisible)
+
+        if isVisible {
+            Task {
+                if let region = try? await runtime.settingsStore.load().videoOCRRegion {
+                    ocrRegionSelectionController.showMarker(for: region)
+                    status = "Рамка OCR-зоны показана"
+                    Self.appendRuntimeLog("ocrRegion.marker.visibility shown")
+                } else {
+                    status = "OCR-зона ещё не выбрана"
+                    Self.appendRuntimeLog("ocrRegion.marker.visibility.noRegion")
+                }
+            }
+        } else {
+            ocrRegionSelectionController.hideMarker()
+            status = "Рамка OCR-зоны скрыта"
+            Self.appendRuntimeLog("ocrRegion.marker.visibility hidden")
         }
     }
 
@@ -408,7 +441,11 @@ private final class MenuBarModel: ObservableObject {
         try await videoRuntime.settingsStore.save(videoSettings)
 
         try Self.persist(region)
-        ocrRegionSelectionController.showMarker(for: region)
+        if isOCRRegionMarkerVisible {
+            ocrRegionSelectionController.showMarker(for: region)
+        } else {
+            ocrRegionSelectionController.hideMarker()
+        }
     }
 
     private func persistCurrentSettings() async throws {
@@ -479,8 +516,10 @@ private final class MenuBarModel: ObservableObject {
         case "select-region", "select-ocr-region":
             selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
             selectOCRRegion()
+        case "show-region-marker":
+            setOCRRegionMarkerVisible(true)
         case "hide-region-marker":
-            ocrRegionSelectionController.hideMarker()
+            setOCRRegionMarkerVisible(false)
         case "mode-audio":
             selectedSubtitleSourceKind = SubtitleSourceKind.audioSpeech.rawValue
             saveLanguageSettings()
@@ -581,6 +620,10 @@ private final class MenuBarModel: ObservableObject {
         URL(fileURLWithPath: "/tmp/native-audio-translator-ocr-region.txt")
     }
 
+    private static var persistedOCRRegionMarkerVisibilityURL: URL {
+        URL(fileURLWithPath: "/tmp/native-audio-translator-ocr-region-marker-visible.txt")
+    }
+
     private static func persist(_ region: VideoOCRRegion) throws {
         let rect = region.normalizedRect
         let text = [
@@ -616,6 +659,25 @@ private final class MenuBarModel: ObservableObject {
             sourceId: lines[0],
             normalizedRect: CGRect(x: x, y: y, width: width, height: height)
         )
+    }
+
+    private static func persistOCRRegionMarkerVisibility(_ isVisible: Bool) {
+        try? (isVisible ? "true\n" : "false\n").write(
+            to: persistedOCRRegionMarkerVisibilityURL,
+            atomically: true,
+            encoding: .utf8
+        )
+    }
+
+    private static func loadOCRRegionMarkerVisibility() -> Bool {
+        guard let text = try? String(contentsOf: persistedOCRRegionMarkerVisibilityURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        else {
+            return true
+        }
+
+        return text != "false" && text != "0" && text != "no"
     }
 
     private static func localizedIssue(_ issue: AvailabilityIssue) -> String {
