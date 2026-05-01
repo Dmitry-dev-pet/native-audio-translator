@@ -540,6 +540,36 @@ func testOverlayPresenterCollapsesCoveredTimeBuckets() {
     expect(entries.first?.translation == "привет, мир", "merged translation should update the collapsed block")
 }
 
+func testSubtitleSegmentAdaptsTranscriptAndTranslation() {
+    let source = segment(
+        text: "hello world",
+        finalizedAt: Date(timeIntervalSince1970: 12),
+        timeBucket: 4,
+        coveredTimeBuckets: [4, 5],
+        status: .finalized
+    )
+    let translation = TranslationSegment(
+        sourceSegmentId: source.id,
+        sourceTimeBucket: source.timeBucket,
+        coveredTimeBuckets: source.coveredTimeBuckets,
+        translatedText: "привет, мир",
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        createdAt: Date(timeIntervalSince1970: 13)
+    )
+
+    let subtitle = SubtitleSegment(transcript: source, translation: translation)
+
+    expect(subtitle.id == source.id, "subtitle segment should preserve transcript identity")
+    expect(subtitle.sourceKind == .audioSpeech, "transcript adapter should default to audioSpeech source kind")
+    expect(subtitle.sourceText == "hello world", "subtitle segment should preserve source text")
+    expect(subtitle.translatedText == "привет, мир", "subtitle segment should include translated text")
+    expect(subtitle.timeBucket == 4, "subtitle segment should preserve primary time bucket")
+    expect(subtitle.coveredTimeBuckets == [4, 5], "subtitle segment should preserve covered buckets")
+    expect(subtitle.sourceLanguage == LanguageCode(rawValue: "en-US"), "subtitle segment should preserve source language")
+    expect(subtitle.targetLanguage == LanguageCode(rawValue: "ru-RU"), "subtitle segment should preserve target language")
+    expect(subtitle.status == .translated, "translated subtitle segment should be marked translated")
+}
+
 func testOverlayPresenterFinalizedExpiryAndTranslationGrace() {
     var presenter = OverlayPresenter(config: OverlayPresentationConfig(
         maxVisibleEntries: 3,
@@ -998,6 +1028,7 @@ await testSessionControllerPrepareAndStart()
 testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterUpsertsSameTimeBucket()
 testOverlayPresenterCollapsesCoveredTimeBuckets()
+testSubtitleSegmentAdaptsTranscriptAndTranslation()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
 testOverlayPresenterDoesNotCopyPreviousTranslationToNewPartial()
 testOverlayPresenterExpiryAndMaxEntries()
