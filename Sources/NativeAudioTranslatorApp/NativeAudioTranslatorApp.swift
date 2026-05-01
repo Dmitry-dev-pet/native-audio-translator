@@ -92,6 +92,10 @@ struct NativeAudioTranslatorApp: App {
                     model.openSpeechRecognitionSettings()
                 }
 
+                Button("Выбрать OCR-зону") {
+                    model.selectOCRRegion()
+                }
+
                 Divider()
 
                 Button("Подготовить") {
@@ -160,6 +164,7 @@ private final class MenuBarModel: ObservableObject {
     private let pipeline: NativeAudioTranslationPipeline
     private let videoRuntime: VideoOCRTranslationRuntime
     private let videoPipeline: VideoOCRTranslationPipeline
+    private let ocrRegionSelectionController = OCRRegionSelectionController()
     private var commandTimer: Timer?
     private var lastCommand = ""
 
@@ -253,6 +258,35 @@ private final class MenuBarModel: ObservableObject {
         openSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")
     }
 
+    func selectOCRRegion() {
+        status = "Выделите область субтитров мышкой"
+        Self.appendRuntimeLog("ocrRegion.selection.begin")
+
+        ocrRegionSelectionController.beginSelection { [weak self] region in
+            guard let self else {
+                return
+            }
+
+            Task { @MainActor in
+                guard let region else {
+                    self.status = "Выбор OCR-зоны отменён"
+                    Self.appendRuntimeLog("ocrRegion.selection.cancelled")
+                    return
+                }
+
+                do {
+                    try await self.saveOCRRegion(region)
+                    self.selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
+                    self.status = "OCR-зона выбрана: \(Self.describe(region))"
+                    Self.appendRuntimeLog("ocrRegion.selection.done \(Self.describe(region))")
+                } catch {
+                    self.status = Self.userFacingError(prefix: "Не удалось сохранить OCR-зону", error: error)
+                    Self.appendRuntimeLog("ocrRegion.selection.error \(error)")
+                }
+            }
+        }
+    }
+
     func prepare() {
         Task {
             do {
@@ -292,6 +326,7 @@ private final class MenuBarModel: ObservableObject {
     func stop() {
         Task {
             Self.appendRuntimeLog("stop.begin")
+            ocrRegionSelectionController.cancelSelection()
             await pipeline.stop()
             await videoPipeline.stop()
             isRunning = false
@@ -346,18 +381,34 @@ private final class MenuBarModel: ObservableObject {
         }
     }
 
-    private func persistCurrentSettings() async throws {
+    private func saveOCRRegion(_ region: VideoOCRRegion) async throws {
         var settings = try await runtime.settingsStore.load()
-        settings.sourceLanguage = LanguageCode(rawValue: selectedSourceLanguage)
-        settings.targetLanguage = LanguageCode(rawValue: selectedTargetLanguage)
-        settings.subtitleSourceKind = selectedSourceKind
+        settings.videoOCRRegion = region
+        settings.subtitleSourceKind = .videoOCR
         try await runtime.settingsStore.save(settings)
 
         var videoSettings = try await videoRuntime.settingsStore.load()
+        videoSettings.videoOCRRegion = region
+        videoSettings.subtitleSourceKind = .videoOCR
+        try await videoRuntime.settingsStore.save(videoSettings)
+    }
+
+    private func persistCurrentSettings() async throws {
+        var settings = try await runtime.settingsStore.load()
+        let existingRegion = settings.videoOCRRegion
+        settings.sourceLanguage = LanguageCode(rawValue: selectedSourceLanguage)
+        settings.targetLanguage = LanguageCode(rawValue: selectedTargetLanguage)
+        settings.subtitleSourceKind = selectedSourceKind
+        settings.videoOCRRegion = existingRegion
+        try await runtime.settingsStore.save(settings)
+
+        var videoSettings = try await videoRuntime.settingsStore.load()
+        let existingVideoRegion = videoSettings.videoOCRRegion
         videoSettings.sourceLanguage = settings.sourceLanguage
         videoSettings.targetLanguage = settings.targetLanguage
         videoSettings.processingMode = settings.processingMode
         videoSettings.subtitleSourceKind = selectedSourceKind
+        videoSettings.videoOCRRegion = existingVideoRegion ?? existingRegion
         try await videoRuntime.settingsStore.save(videoSettings)
     }
 
@@ -406,6 +457,9 @@ private final class MenuBarModel: ObservableObject {
             selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
             saveLanguageSettings()
             start()
+        case "select-region", "select-ocr-region":
+            selectedSubtitleSourceKind = SubtitleSourceKind.videoOCR.rawValue
+            selectOCRRegion()
         case "mode-audio":
             selectedSubtitleSourceKind = SubtitleSourceKind.audioSpeech.rawValue
             saveLanguageSettings()
@@ -495,6 +549,11 @@ private final class MenuBarModel: ObservableObject {
 
     private static func languageTitle(_ code: String, in options: [LanguageOption]) -> String {
         options.first { $0.code == code }?.title ?? code
+    }
+
+    private static func describe(_ region: VideoOCRRegion) -> String {
+        let rect = region.normalizedRect
+        return "\(region.sourceId) x=\(Int(rect.minX * 100))% y=\(Int(rect.minY * 100))% w=\(Int(rect.width * 100))% h=\(Int(rect.height * 100))%"
     }
 
     private static func localizedIssue(_ issue: AvailabilityIssue) -> String {
