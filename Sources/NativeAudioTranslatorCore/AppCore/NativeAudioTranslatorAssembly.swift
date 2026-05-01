@@ -61,6 +61,33 @@ public struct NativeAudioTranslatorAssembly: Sendable {
         )
     }
 
+    public func makeVideoOCRRuntime() -> VideoOCRTranslationRuntime {
+        let settingsStore = InMemorySettingsStore(settings: settings)
+        let sessionStore = InMemorySessionStore()
+        let availabilityChecker: any AvailabilityChecking = switch adapterMode {
+        case .stub:
+            StaticAvailabilityChecker(availabilityReport: availabilityReport)
+        case .liveApple:
+            AppleAvailabilityChecker()
+        }
+
+        return VideoOCRTranslationRuntime(
+            sessionController: SessionController(
+                settingsStore: settingsStore,
+                availabilityChecker: availabilityChecker,
+                eventLogger: sessionStore
+            ),
+            videoCapture: videoCapture(),
+            ocrEngine: ocrEngine(),
+            translationEngine: AppleTranslationEngine(),
+            translationCache: TranslationCache(config: translationCacheConfig),
+            overlayPresenter: OverlayPresenter(config: overlayConfig),
+            overlayWindowController: overlayWindowController(),
+            settingsStore: settingsStore,
+            sessionStore: sessionStore
+        )
+    }
+
     private func audioBackend() -> any AudioCaptureBackend {
         switch adapterMode {
         case .stub:
@@ -76,6 +103,24 @@ public struct NativeAudioTranslatorAssembly: Sendable {
             StubSpeechEngine()
         case .liveApple:
             AppleSpeechEngine()
+        }
+    }
+
+    private func videoCapture() -> any VideoCapturing {
+        switch adapterMode {
+        case .stub:
+            StubVideoCapture()
+        case .liveApple:
+            ScreenCaptureKitVideoCaptureBackend()
+        }
+    }
+
+    private func ocrEngine() -> any OCRRecognizing {
+        switch adapterMode {
+        case .stub:
+            StubOCRRecognizer()
+        case .liveApple:
+            VisionOCRRecognizer()
         }
     }
 

@@ -1085,6 +1085,53 @@ func testVideoAndOCRContractsCarryFrameContext() {
     expect(chunk.confidence == 0.9, "OCR text chunk should carry confidence when available")
 }
 
+func testStubVideoAndOCRContracts() async throws {
+    let capture = StubVideoCapture()
+    let sources = try await capture.availableSources()
+    expect(sources == [StubVideoCapture.defaultSource], "stub video capture should expose default source")
+
+    do {
+        _ = try await capture.start(source: StubVideoCapture.defaultSource)
+        fatalError("Validation failed: stub video capture should not start without backend")
+    } catch let error as VideoCaptureError {
+        if case .backendUnavailable = error {
+            // Expected path.
+        } else {
+            fatalError("Validation failed: stub video capture should report backendUnavailable")
+        }
+    }
+
+    do {
+        _ = try await StubOCRRecognizer().recognize(VideoFrame(
+            sourceId: "display-1",
+            timestamp: Date(timeIntervalSince1970: 1),
+            width: 1920,
+            height: 1080
+        ), language: LanguageCode(rawValue: "en-US"))
+        fatalError("Validation failed: stub OCR recognizer should not recognize without backend")
+    } catch let error as OCRError {
+        if case .backendUnavailable = error {
+            return
+        }
+
+        fatalError("Validation failed: stub OCR recognizer should report backendUnavailable")
+    }
+}
+
+func testVisionOCRRecognizerRejectsFrameWithoutImageBuffer() async throws {
+    do {
+        _ = try await VisionOCRRecognizer().recognize(VideoFrame(
+            sourceId: "display-1",
+            timestamp: Date(timeIntervalSince1970: 1),
+            width: 1920,
+            height: 1080
+        ), language: LanguageCode(rawValue: "en-US"))
+        fatalError("Validation failed: Vision OCR should require an image buffer")
+    } catch let error as OCRError {
+        expect(error == .missingImageBuffer, "Vision OCR should report missing image buffer")
+    }
+}
+
 func testOCRStabilizerFinalizesStableFrameText() {
     var stabilizer = OCRStabilizer(config: OCRStabilizationConfig(
         minStableFrames: 2,
@@ -1291,6 +1338,32 @@ func testVideoOCRTranslationPipelineRejectsAudioMode() async throws {
     }
 }
 
+func testNativeAudioTranslatorAssemblyBuildsVideoOCRRuntime() async {
+    let settings = UserSettings(
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        targetLanguage: LanguageCode(rawValue: "ru-RU"),
+        subtitleSourceKind: .videoOCR
+    )
+    let report = AvailabilityReport(
+        captureStatus: .available,
+        speechStatus: .onDevice,
+        translationStatus: .onDevice
+    )
+    let runtime = NativeAudioTranslatorAssembly(
+        settings: settings,
+        availabilityReport: report
+    ).makeVideoOCRRuntime()
+
+    await runtime.sessionController.prepare()
+    let state = await runtime.sessionController.state
+    expect(state == .ready, "video OCR assembly runtime should prepare session controller")
+
+    let loadedSettings = try? await runtime.settingsStore.load()
+    expect(loadedSettings == settings, "video OCR assembly runtime should wire settings store")
+    expect(runtime.videoCapture is StubVideoCapture, "video OCR assembly should wire stub video capture in stub mode")
+    expect(runtime.ocrEngine is StubOCRRecognizer, "video OCR assembly should wire stub OCR recognizer in stub mode")
+}
+
 testOverlapStripping()
 testGrowingPartialHypothesisReplacesPreviousText()
 testRevisedPartialHypothesisReplacesPreviousText()
@@ -1340,9 +1413,12 @@ try await testNativeAudioTranslationPipelinePrepare()
 testUserSettingsCanSelectVideoOCRMode()
 try await testAudioPipelineRejectsVideoOCRMode()
 testVideoAndOCRContractsCarryFrameContext()
+try await testStubVideoAndOCRContracts()
+try await testVisionOCRRecognizerRejectsFrameWithoutImageBuffer()
 testOCRStabilizerFinalizesStableFrameText()
 testOCRStabilizerDropsDuplicateFinalText()
 try await testVideoOCRTranslationPipelineRendersTranslatedStableCaption()
 try await testVideoOCRTranslationPipelineRejectsAudioMode()
+await testNativeAudioTranslatorAssemblyBuildsVideoOCRRuntime()
 
 print("NativeAudioTranslatorValidation: smoke, transcript stabilization, session, overlay, translation cache, audio, speech, translation, overlay window, assembly, availability, permission, and pipeline checks passed")
