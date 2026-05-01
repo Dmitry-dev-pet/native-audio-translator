@@ -570,6 +570,34 @@ func testSubtitleSegmentAdaptsTranscriptAndTranslation() {
     expect(subtitle.status == .translated, "translated subtitle segment should be marked translated")
 }
 
+func testSubtitleBlockAssemblerMergesAdjacentShortSegments() {
+    let assembler = SubtitleBlockAssembler()
+    let first = SubtitleSegment(
+        sourceKind: .videoOCR,
+        sourceText: "hello brave new",
+        startedAt: Date(timeIntervalSince1970: 1),
+        finalizedAt: Date(timeIntervalSince1970: 2),
+        timeBucket: 1,
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        status: .finalized
+    )
+    let second = SubtitleSegment(
+        sourceKind: .videoOCR,
+        sourceText: "brave new world",
+        startedAt: Date(timeIntervalSince1970: 2),
+        finalizedAt: Date(timeIntervalSince1970: 3),
+        timeBucket: 2,
+        sourceLanguage: LanguageCode(rawValue: "en-US"),
+        status: .finalized
+    )
+
+    let block = assembler.mergedBlock(first: first, second: second)
+
+    expect(block?.sourceText == "hello brave new world", "subtitle block assembler should trim overlap while merging")
+    expect(block?.coveredTimeBuckets == [1, 2], "subtitle block assembler should preserve covered buckets")
+    expect(block?.sourceKind == .videoOCR, "subtitle block assembler should stay source-kind agnostic")
+}
+
 func testOverlayPresenterFinalizedExpiryAndTranslationGrace() {
     var presenter = OverlayPresenter(config: OverlayPresentationConfig(
         maxVisibleEntries: 3,
@@ -1029,6 +1057,7 @@ testOverlayPresenterUpdatesPartialEntry()
 testOverlayPresenterUpsertsSameTimeBucket()
 testOverlayPresenterCollapsesCoveredTimeBuckets()
 testSubtitleSegmentAdaptsTranscriptAndTranslation()
+testSubtitleBlockAssemblerMergesAdjacentShortSegments()
 testOverlayPresenterFinalizedExpiryAndTranslationGrace()
 testOverlayPresenterDoesNotCopyPreviousTranslationToNewPartial()
 testOverlayPresenterExpiryAndMaxEntries()

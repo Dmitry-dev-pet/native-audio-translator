@@ -48,3 +48,35 @@ public extension SubtitleSegmentStatus {
         }
     }
 }
+
+public extension TranscriptSegment {
+    init(subtitle: SubtitleSegment) {
+        self.init(
+            id: subtitle.id,
+            sourceText: subtitle.sourceText,
+            startedAt: subtitle.startedAt,
+            finalizedAt: subtitle.finalizedAt,
+            timeBucket: subtitle.timeBucket,
+            coveredTimeBuckets: subtitle.coveredTimeBuckets,
+            language: subtitle.sourceLanguage,
+            status: TranscriptSegmentStatus(subtitle.status)
+        )
+    }
+}
+
+public extension TranscriptSegmentStatus {
+    init(_ subtitleStatus: SubtitleSegmentStatus) {
+        switch subtitleStatus {
+        case .stabilizing:
+            self = .stabilizing
+        case .finalized:
+            self = .finalized
+        case .translated:
+            self = .translated
+        case .expired:
+            self = .expired
+        default:
+            self = .partial
+        }
+    }
+}

@@ -8,6 +8,7 @@ private struct PendingLiveTranslation: Sendable {
 
 public actor NativeAudioTranslationPipeline {
     private var runtime: NativeAudioTranslatorRuntime
+    private let subtitleBlockAssembler = SubtitleBlockAssembler()
     private var settings: UserSettings?
     private var audioTask: Task<Void, Never>?
     private var speechTask: Task<Void, Never>?
@@ -298,7 +299,10 @@ public actor NativeAudioTranslationPipeline {
 
         guard let pending = pendingFinalizedSegment else {
             if let candidate = lastSubtitleBlockCandidate,
-               let block = subtitleBlock(first: candidate, second: segment) {
+               let block = subtitleBlockAssembler.mergedBlock(
+                   first: SubtitleSegment(transcript: candidate),
+                   second: SubtitleSegment(transcript: segment)
+               ).map(TranscriptSegment.init(subtitle:)) {
                 lastSubtitleBlockCandidate = nil
                 let bucketList = block.coveredTimeBuckets.map(String.init).joined(separator: ",")
                 RuntimeLog.append(
@@ -316,7 +320,10 @@ public actor NativeAudioTranslationPipeline {
 
         pendingFinalizedSegment = nil
 
-        if let block = subtitleBlock(first: pending, second: segment) {
+        if let block = subtitleBlockAssembler.mergedBlock(
+            first: SubtitleSegment(transcript: pending),
+            second: SubtitleSegment(transcript: segment)
+        ).map(TranscriptSegment.init(subtitle:)) {
             let bucketList = block.coveredTimeBuckets.map(String.init).joined(separator: ",")
             RuntimeLog.append(
                 "pipeline.subtitleBlock.merged buckets=\(bucketList) chars=\(block.sourceText.count)"
@@ -437,9 +444,7 @@ public actor NativeAudioTranslationPipeline {
         }
 
         guard let segment,
-              coverage(for: segment).count == 1,
-              segment.sourceText.count <= 160,
-              wordCount(in: segment.sourceText) <= 26
+              subtitleBlockAssembler.isMergeCandidate(SubtitleSegment(transcript: segment))
         else {
             lastSubtitleBlockCandidate = nil
             return
@@ -448,70 +453,8 @@ public actor NativeAudioTranslationPipeline {
         lastSubtitleBlockCandidate = segment
     }
 
-    private func subtitleBlock(first: TranscriptSegment, second: TranscriptSegment) -> TranscriptSegment? {
-        let firstBuckets = coverage(for: first)
-        let secondBuckets = coverage(for: second)
-
-        guard let firstLastBucket = firstBuckets.last,
-              let secondFirstBucket = secondBuckets.first,
-              secondFirstBucket == firstLastBucket + 1
-        else {
-            return nil
-        }
-
-        let secondText = trimBlockOverlap(second.sourceText, previous: first.sourceText)
-        let combinedText = [first.sourceText, secondText]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { $0.isEmpty == false }
-            .joined(separator: " ")
-
-        guard combinedText.isEmpty == false,
-              combinedText.count <= 220,
-              wordCount(in: combinedText) <= 36
-        else {
-            return nil
-        }
-
-        var block = first
-        block.sourceText = combinedText
-        block.finalizedAt = second.finalizedAt ?? first.finalizedAt
-        block.status = .finalized
-        block.coveredTimeBuckets = Array(Set(firstBuckets + secondBuckets)).sorted()
-        return block
-    }
-
     private func coverage(for segment: TranscriptSegment) -> [Int] {
-        if segment.coveredTimeBuckets.isEmpty == false {
-            return segment.coveredTimeBuckets
-        }
-
-        return segment.timeBucket.map { [$0] } ?? []
-    }
-
-    private func trimBlockOverlap(_ text: String, previous: String) -> String {
-        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        let previousWords = previous.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        let normalizedPrevious = previousWords.map(normalized)
-        let maxOverlap = min(words.count, previousWords.count, 12)
-
-        guard maxOverlap > 0 else {
-            return text
-        }
-
-        for overlapSize in stride(from: maxOverlap, through: 2, by: -1) {
-            let currentHead = words.prefix(overlapSize).map(normalized)
-            let previousTail = Array(normalizedPrevious.suffix(overlapSize))
-
-            if currentHead == previousTail {
-                return words.dropFirst(overlapSize).joined(separator: " ")
-            }
-        }
-
-        return text
-    }
-
-    private func wordCount(in text: String) -> Int {
-        text.split(whereSeparator: { $0.isWhitespace }).count
+        subtitleBlockAssembler.coverage(for: SubtitleSegment(transcript: segment))
     }
 
     private func scheduleOverlayRender(entries: [OverlayEntry]) {
