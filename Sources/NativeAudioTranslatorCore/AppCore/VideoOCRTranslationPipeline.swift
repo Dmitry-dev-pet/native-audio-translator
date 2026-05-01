@@ -5,6 +5,8 @@ public actor VideoOCRTranslationPipeline {
     private var settings: UserSettings?
     private var videoTask: Task<Void, Never>?
     private var frameCount = 0
+    private var lastRenderedPartialText = ""
+    private var lastPartialRenderedAt: Date?
 
     public init(runtime: VideoOCRTranslationRuntime) {
         self.runtime = runtime
@@ -29,6 +31,8 @@ public actor VideoOCRTranslationPipeline {
         }
 
         frameCount = 0
+        lastRenderedPartialText = ""
+        lastPartialRenderedAt = nil
         runtime.overlayPresenter = OverlayPresenter(config: runtime.overlayPresenter.config)
         RuntimeLog.append("videoOCR.start.begin source=\(source.id)")
 
@@ -99,9 +103,41 @@ public actor VideoOCRTranslationPipeline {
             await translateFinalizedSegment(transcript, settings: settings)
 
         default:
+            guard shouldRenderPartial(segment) else {
+                RuntimeLog.append("videoOCR.overlay.skipPartial chars=\(segment.sourceText.count)")
+                return
+            }
+
             let entries = runtime.overlayPresenter.accept(.transcriptUpdated(transcript))
             await render(entries: entries, reason: "videoOCR.partial")
         }
+    }
+
+    private func shouldRenderPartial(_ segment: SubtitleSegment) -> Bool {
+        let normalizedText = TextNormalization.normalized(segment.sourceText)
+        guard normalizedText.isEmpty == false else {
+            return false
+        }
+
+        if segment.status == .stabilizing {
+            lastRenderedPartialText = normalizedText
+            lastPartialRenderedAt = Date()
+            return true
+        }
+
+        guard normalizedText != lastRenderedPartialText else {
+            return false
+        }
+
+        let now = Date()
+        if let lastPartialRenderedAt,
+           now.timeIntervalSince(lastPartialRenderedAt) < 0.75 {
+            return false
+        }
+
+        lastRenderedPartialText = normalizedText
+        lastPartialRenderedAt = now
+        return true
     }
 
     private func translateFinalizedSegment(_ segment: TranscriptSegment, settings: UserSettings) async {

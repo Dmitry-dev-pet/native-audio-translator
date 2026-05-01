@@ -18,22 +18,31 @@ public struct VisionOCRRecognizer: OCRRecognizing {
                     return
                 }
 
-                let observations = (request.results as? [VNRecognizedTextObservation]) ?? []
-                let chunks = observations.compactMap { observation -> OCRTextChunk? in
-                    guard let candidate = observation.topCandidates(1).first else {
-                        return nil
-                    }
+                let candidates = ((request.results as? [VNRecognizedTextObservation]) ?? [])
+                    .compactMap { $0.topCandidates(1).first }
+                let text = candidates
+                    .map(\.string)
+                    .joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
 
-                    return OCRTextChunk(
-                        text: candidate.string,
+                guard text.isEmpty == false else {
+                    continuation.resume(returning: [])
+                    return
+                }
+
+                let averageConfidence = candidates.isEmpty
+                    ? nil
+                    : candidates.map { Double($0.confidence) }.reduce(0, +) / Double(candidates.count)
+
+                continuation.resume(returning: [
+                    OCRTextChunk(
+                        text: text,
                         timestamp: frame.timestamp,
                         language: language,
                         sourceFrameId: frame.sourceId,
-                        confidence: Double(candidate.confidence)
+                        confidence: averageConfidence
                     )
-                }
-
-                continuation.resume(returning: chunks)
+                ])
             }
 
             request.recognitionLevel = .accurate
