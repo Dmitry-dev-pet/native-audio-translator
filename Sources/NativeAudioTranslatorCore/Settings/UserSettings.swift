@@ -10,6 +10,7 @@ public struct UserSettings: Equatable, Sendable {
     public var maxVisibleEntries: Int
     public var sourceMaxLines: Int
     public var translationMaxLines: Int
+    public var videoOCRRegion: VideoOCRRegion?
 
     public init(
         sourceLanguage: LanguageCode,
@@ -20,7 +21,8 @@ public struct UserSettings: Equatable, Sendable {
         subtitleExpiryMs: Int = 6_000,
         maxVisibleEntries: Int = 0,
         sourceMaxLines: Int = 2,
-        translationMaxLines: Int = 3
+        translationMaxLines: Int = 3,
+        videoOCRRegion: VideoOCRRegion? = nil
     ) {
         self.sourceLanguage = sourceLanguage
         self.targetLanguage = targetLanguage
@@ -31,6 +33,7 @@ public struct UserSettings: Equatable, Sendable {
         self.maxVisibleEntries = maxVisibleEntries
         self.sourceMaxLines = sourceMaxLines
         self.translationMaxLines = translationMaxLines
+        self.videoOCRRegion = videoOCRRegion
     }
 }
 

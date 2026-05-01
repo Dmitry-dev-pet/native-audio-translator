@@ -4,7 +4,11 @@ import Foundation
 public struct VisionOCRRecognizer: OCRRecognizing {
     public init() {}
 
-    public func recognize(_ frame: VideoFrame, language: LanguageCode) async throws -> [OCRTextChunk] {
+    public func recognize(
+        _ frame: VideoFrame,
+        language: LanguageCode,
+        region: VideoOCRRegion?
+    ) async throws -> [OCRTextChunk] {
         guard let pixelBuffer = frame.pixelBuffer else {
             throw OCRError.missingImageBuffer
         }
@@ -48,6 +52,9 @@ public struct VisionOCRRecognizer: OCRRecognizing {
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
             request.recognitionLanguages = [language.rawValue]
+            if let region, region.applies(to: frame) {
+                request.regionOfInterest = region.normalizedRect
+            }
 
             DispatchQueue.global(qos: .userInitiated).async {
                 do {

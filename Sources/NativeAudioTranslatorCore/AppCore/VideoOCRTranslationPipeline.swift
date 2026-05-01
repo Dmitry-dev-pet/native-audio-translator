@@ -71,7 +71,11 @@ public actor VideoOCRTranslationPipeline {
         }
 
         do {
-            let chunks = try await runtime.ocrEngine.recognize(frame, language: settings.sourceLanguage)
+            let chunks = try await runtime.ocrEngine.recognize(
+                frame,
+                language: settings.sourceLanguage,
+                region: settings.videoOCRRegion
+            )
             RuntimeLog.append("videoOCR.ocr.chunks count=\(chunks.count)")
 
             for chunk in chunks {

@@ -1211,11 +1211,26 @@ struct StaticVideoCapture: VideoCapturing {
     func stop() async {}
 }
 
+actor OCRRegionProbe {
+    private(set) var regions: [VideoOCRRegion?] = []
+
+    func record(_ region: VideoOCRRegion?) {
+        regions.append(region)
+    }
+}
+
 struct StaticOCRRecognizer: OCRRecognizing {
     var text: String
+    var regionProbe: OCRRegionProbe?
 
-    func recognize(_ frame: VideoFrame, language: LanguageCode) async throws -> [OCRTextChunk] {
-        [
+    func recognize(
+        _ frame: VideoFrame,
+        language: LanguageCode,
+        region: VideoOCRRegion?
+    ) async throws -> [OCRTextChunk] {
+        await regionProbe?.record(region)
+
+        return [
             OCRTextChunk(
                 text: text,
                 timestamp: frame.timestamp,
@@ -1253,14 +1268,20 @@ struct EchoTranslationEngine: Translating {
 func testVideoOCRTranslationPipelineRendersTranslatedStableCaption() async throws {
     let sourceLanguage = LanguageCode(rawValue: "en-US")
     let targetLanguage = LanguageCode(rawValue: "ru-RU")
+    let region = VideoOCRRegion(
+        sourceId: "display-1",
+        normalizedRect: CGRect(x: 0.1, y: 0.7, width: 0.8, height: 0.2)
+    )
     let settings = UserSettings(
         sourceLanguage: sourceLanguage,
         targetLanguage: targetLanguage,
-        subtitleSourceKind: .videoOCR
+        subtitleSourceKind: .videoOCR,
+        videoOCRRegion: region
     )
     let settingsStore = InMemorySettingsStore(settings: settings)
     let sessionStore = InMemorySessionStore()
     let overlayWindowController = OverlayWindowController()
+    let regionProbe = OCRRegionProbe()
     let frameSource = VideoSourceDescriptor(id: "display-1", name: "Display 1")
     let frames = [
         VideoFrame(sourceId: frameSource.id, timestamp: Date(timeIntervalSince1970: 1.0), width: 1920, height: 1080),
@@ -1279,7 +1300,7 @@ func testVideoOCRTranslationPipelineRendersTranslatedStableCaption() async throw
             eventLogger: sessionStore
         ),
         videoCapture: StaticVideoCapture(frames: frames),
-        ocrEngine: StaticOCRRecognizer(text: "hello from video"),
+        ocrEngine: StaticOCRRecognizer(text: "hello from video", regionProbe: regionProbe),
         ocrStabilizer: OCRStabilizer(config: OCRStabilizationConfig(
             minStableFrames: 2,
             finalizeStableFrames: 3
@@ -1303,6 +1324,9 @@ func testVideoOCRTranslationPipelineRendersTranslatedStableCaption() async throw
     let storedSegments = await sessionStore.segments
     expect(storedSegments.last?.0.sourceText == "hello from video", "video OCR pipeline should persist OCR transcript segment")
     expect(storedSegments.last?.1?.translatedText == "ru: hello from video", "video OCR pipeline should persist OCR translation")
+
+    let probedRegions = await regionProbe.regions
+    expect(probedRegions.first == region, "video OCR pipeline should pass selected OCR region to recognizer")
 
     await pipeline.stop()
 }
